@@ -12,10 +12,10 @@ export function NoteMarkdown({ text }: { text: string }) {
   const blocks: ReactNode[] = [];
   const lines = text.split('\n');
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    const line = lines[i] ?? '';
     if (line.trim().startsWith('```')) {
       const code: string[] = [];
-      while (++i < lines.length && !lines[i].trim().startsWith('```')) code.push(lines[i]);
+      while (++i < lines.length && !(lines[i] ?? '').trim().startsWith('```')) code.push(lines[i] ?? '');
       blocks.push(<pre key={i} className="overflow-x-auto rounded bg-black/5 p-3"><code>{code.join('\n')}</code></pre>);
     } else if (/^#{1,6}\s/.test(line)) {
       const title = line.replace(/^#{1,6}\s+/, '');
