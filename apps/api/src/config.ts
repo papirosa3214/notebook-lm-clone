@@ -1,4 +1,10 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+
+// Tests must not inherit the production .env: it disables suggestions and
+// registers providers whose keys only exist on the owner's machine. With
+// NODE_ENV=test only `.env.test` is read, so `pnpm test` is reproducible on
+// a clean checkout. Production behaviour is unchanged: same `.env`, same cwd.
+dotenv.config({ path: process.env.NODE_ENV === 'test' ? '.env.test' : '.env' });
 import { z } from 'zod';
 
 const schema = z.object({
