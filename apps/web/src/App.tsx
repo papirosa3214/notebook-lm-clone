@@ -5,7 +5,7 @@ import SharedNotebookPage from './pages/SharedNotebookPage';
 
 export default function App() {
   return (
-    <BrowserRouter>
+    <BrowserRouter basename={location.pathname.startsWith('/research/') ? '/research' : '/'}>
       <Routes>
         <Route path="/" element={<HomePage />} />
         <Route path="/notebooks/:id" element={<NotebookPage />} />

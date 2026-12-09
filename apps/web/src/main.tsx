@@ -5,6 +5,15 @@ import App from './App.tsx';
 import './styles.css';
 import { registerServiceWorker } from './pwa.js';
 
+// Keep all existing relative API clients on the authenticated embedding path.
+if (location.pathname.startsWith('/research/')) {
+ const originalFetch = window.fetch.bind(window);
+ window.fetch = (input, init) => {
+  const path = typeof input === 'string' ? input : input instanceof URL ? input.href : null;
+  return originalFetch(path?.startsWith('/api/') ? '/research' + path : input, init);
+ };
+}
+
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
@@ -27,4 +36,4 @@ createRoot(document.getElementById('root')!).render(
 // cache behaviour when iterating. Tests stub the global navigator
 // before importing this file, so the helper handles a missing
 // `serviceWorker` gracefully.
-registerServiceWorker();
+if (!location.pathname.startsWith('/research/')) registerServiceWorker();
