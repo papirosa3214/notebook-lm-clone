@@ -7,6 +7,7 @@ import { config } from '../config.js';
 import { getRawSqlite } from '../db/index.js';
 import { resolveEmbeddingPlacement } from '../embedding/lifecycle.js';
 import { retrievalCache } from './cache.js';
+import { findNamedSources, selectCoverage } from './coverage.js';
 
 export class VectorDbError extends Error {
   constructor(public status: number, message: string) {
@@ -336,7 +337,9 @@ export async function retrieve(
   topK = 6,
   sourceIds?: string[],
 ): Promise<RetrievalChunk[]> {
-  return retrieveRaw(notebookId, question, topK, false, sourceIds);
+  const named = comparisonSources(notebookId, question, topK, sourceIds);
+  const hits = await retrieveRaw(notebookId, question, named.length ? Math.max(topK, 16) : topK, false, sourceIds);
+  return selectCoverage(withNamedCandidates(notebookId, question, hits, named), named, topK);
 }
 
 export async function retrieveWithRerank(
@@ -345,15 +348,60 @@ export async function retrieveWithRerank(
   topK = 6,
   opts: { provider?: string; model?: string; sourceIds?: string[] } = {},
 ): Promise<RetrievalChunk[]> {
+  const named = comparisonSources(notebookId, question, topK, opts.sourceIds);
   // Pull a wider candidate pool than topK so reranker has room to work.
-  const CANDIDATE_POOL = 16;
-  const candidates = await retrieveRaw(notebookId, question, CANDIDATE_POOL, true, opts.sourceIds);
+  const hits = await retrieveRaw(notebookId, question, Math.max(topK, 16), true, opts.sourceIds);
+  const candidates = withNamedCandidates(notebookId, question, hits, named);
   if (candidates.length <= 1) return candidates;
   const { getRerankProvider } = await import('../lib/rerank/factory.js');
-  return getRerankProvider().rerank(question, candidates, topK, {
-    provider: opts.provider,
-    model: opts.model,
-  });
+  const reranked = await getRerankProvider().rerank(question, candidates,
+    named.length ? candidates.length : topK, { provider: opts.provider, model: opts.model });
+  return selectCoverage(reranked, named, topK);
+}
+
+function comparisonSources(notebookId: string, question: string, topK: number, scope?: string[]) {
+  const scoped = !!scope?.length;
+  const filter = scoped ? ` AND id IN (${scope!.map(() => '?').join(',')})` : '';
+  const sources = getRawSqlite().prepare(
+    "SELECT id, title FROM sources WHERE notebook_id = ? AND status = 'ready'" + filter,
+  ).all(notebookId, ...(scoped ? scope! : [])) as { id: string; title: string }[];
+  const named = findNamedSources(question, sources);
+  return named.length >= 2 ? named.slice(0, topK) : [];
+}
+
+function withNamedCandidates(notebookId: string, question: string, ranked: RetrievalChunk[], named: string[]) {
+  if (!named.length) return ranked;
+  const sqlite = getRawSqlite();
+  const candidates = [...ranked];
+  const known = new Set(candidates.map(c => c.id));
+  const terms = buildFtsQuery(question);
+  const fallback = sqlite.prepare(
+    'SELECT id, title, content, kind, ordinal FROM chunks WHERE notebook_id = ? AND source_id = ? ORDER BY ordinal LIMIT 2',
+  );
+  const lexical = terms ? sqlite.prepare(`
+    SELECT c.id, c.title, c.content, c.kind, c.ordinal
+    FROM chunks_fts JOIN chunks c ON c.id = chunks_fts.rowid
+    WHERE chunks_fts MATCH ? AND c.notebook_id = ? AND c.source_id = ?
+    ORDER BY bm25(chunks_fts), c.ordinal LIMIT 2`) : null;
+  type Row = { id: number; title: string; content: string; kind: NonNullable<RetrievalChunk['sourceKind']>; ordinal: number };
+  for (const id of named) {
+    let count = candidates.filter(c => c.doc_id === id).length;
+    if (count >= 2) continue;
+    const matches = (lexical?.all(terms, notebookId, id) ?? []) as Row[];
+    for (const row of [...matches, ...(fallback.all(notebookId, id) as Row[])]) {
+      const key = `c${row.id}`;
+      if (known.has(key)) continue;
+      known.add(key);
+      candidates.push({
+        id: key, doc_id: id, document_id: id, docnm_kwd: row.title, document_keyword: row.title,
+        content: row.content, content_with_weight: row.content, similarity: 0, score: 0,
+        sourceKind: row.kind, sourceId: id, ordinal: row.ordinal,
+      });
+      if (++count >= 2) break;
+    }
+  }
+  // Keep the reranker input bounded; make room for explicit matches before trimming.
+  return selectCoverage(candidates, named, Math.max(16, named.length));
 }
 
 async function retrieveRaw(
