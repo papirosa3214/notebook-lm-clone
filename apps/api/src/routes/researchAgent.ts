@@ -1,3 +1,4 @@
+import { recordRunEvent, readRunHistory } from '../lib/agent/runHistory.js';
 import type { FastifyPluginAsync } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
@@ -37,6 +38,12 @@ interface AgentRequest {
 }
 
 export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
+  app.get<{ Params: { id: string } }>('/api/notebooks/:id/research-runs', async (req, reply) => {
+    const notebook = getDb().select().from(notebooks).where(eq(notebooks.id, req.params.id)).get();
+    if (!notebook) return reply.code(404).send({ error: 'notebook not found' });
+    return { runs: readRunHistory(req.params.id) };
+  });
+
   app.post<{ Params: { id: string } }>('/api/notebooks/:id/research-agent', async (req, reply) => {
     const body = (req.body ?? {}) as AgentRequest;
     const question = typeof body.question === 'string' ? body.question.trim() : '';
@@ -67,9 +74,12 @@ export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    const send = (event: unknown) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
-
     const runId = nanoid(12);
+    const send = (event: unknown) => {
+      recordRunEvent(req.params.id, runId, event);
+      if (!reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+    };
+    recordRunEvent(req.params.id, runId, { type: 'request', question, provider: providerId, model });
     const sourceTitles = db
       .select({ title: sources.title })
       .from(sources)
@@ -183,6 +193,7 @@ export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
         send({ type: 'error', message: (error as Error).message });
       }
     } finally {
+      recordRunEvent(req.params.id, runId, { type: 'closed', aborted: abort.signal.aborted });
       finished = true;
       await closeMcpConnections(mcpConnections);
       reply.raw.end();

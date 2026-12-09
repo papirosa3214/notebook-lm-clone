@@ -1,3 +1,4 @@
+import { ResearchHistory } from '../components/ResearchHistory';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -665,6 +666,7 @@ export default function NotebookPage() {
         );
       })()}
 
+      <ResearchHistory notebookId={notebookId} />
       <CommandPalette open={paletteOpen} onClose={() => closePalette(false)} commands={commands} />
       {showAudioDialog && (
         <AudioOverviewDialog
