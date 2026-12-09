@@ -72,7 +72,7 @@ export interface RunAgentResult {
   truncated: boolean;
 }
 
-const DEFAULT_MAX_STEPS = 8;
+const DEFAULT_MAX_STEPS = 20;
 
 /**
  * Run the model until it answers without asking for a tool.
@@ -90,14 +90,25 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
   let steps = 0;
   let truncated = false;
 
-  for (let step = 1; step <= maxSteps; step += 1) {
+  const writer = tools.get('write_document');
+  const saved = () => calls.some((entry) => entry.call.name === 'write_document' && entry.result.ok !== false);
+  // Research budget plus two bounded synthesis/save attempts. No more retrieval.
+  const totalSteps = maxSteps + (writer ? 2 : 0);
+  for (let step = 1; step <= totalSteps; step += 1) {
+    if (step > maxSteps) {
+      if (saved()) break;
+      messages.push({ role: 'user', content:
+        'Бюджет поиска исчерпан. Прекрати поиск. Сохрани уже найденное через write_document: ' +
+        'укажи, что исследование частичное, процитируй прочитанные источники и перечисли пробелы. ' +
+        'Не добавляй неподтверждённых фактов. Если гейт отказал — исправь причины и повтори сохранение.' });
+    }
     steps = step;
     yield { type: 'step_start', step };
     let text = '';
     const requested: ToolCall[] = [];
     for await (const event of input.provider.chat({
       messages,
-      tools: input.tools.map((tool) => tool.definition),
+      tools: input.tools.filter((tool) => step <= maxSteps || ['write_document', 'cite_check'].includes(tool.definition.name)).map((tool) => tool.definition),
       temperature: input.temperature,
       maxTokens: input.maxTokens,
     })) {
@@ -111,6 +122,11 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
     }
 
     if (!requested.length) {
+      if (writer && !saved()) {
+        messages.push({ role: 'assistant', content: text });
+        if (step < totalSteps) continue;
+        break;
+      }
       answer = text;
       messages.push({ role: 'assistant', content: text });
       yield { type: 'step_end', step };
@@ -125,7 +141,7 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
 
     for (const call of requested) {
       yield { type: 'tool_call', step, call };
-      const tool = tools.get(call.name);
+      const tool = step > maxSteps && !['write_document', 'cite_check'].includes(call.name) ? undefined : tools.get(call.name);
       const result = tool
         ? await runTool(tool, call, input.signal)
         : { content: `unknown tool: ${call.name}`, ok: false };
@@ -143,7 +159,33 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
     if (step === maxSteps) truncated = true;
   }
 
-  // Budget spent: return what the model said instead of pretending we failed.
+  // If synthesis never saved, preserve verbatim evidence as a partial report.
+  // Still uses write_document and its pre-save gate; never bypass validation.
+  if (writer && !saved()) {
+    const evidence = calls.filter((entry) => entry.result.ok !== false &&
+      ['web_get', 'read_source', 'corpus_search'].includes(entry.call.name));
+    if (evidence.length) {
+      const markdown = '# Частичное исследование\n\n' +
+        'Бюджет исследования исчерпан; завершённый аналитический вывод не подготовлен. ' +
+        'Ниже сохранены дословные результаты чтения источников для продолжения работы. ' +
+        'Это архив найденных материалов, а не проверенный итоговый ответ.\n\n' +
+        evidence.map((entry, index) => 'Источник [' + (index + 1) + ']\n\n```text\n' +
+          entry.result.content.replace(/`/g, 'ˋ') + '\n```').join('\n\n');
+      const call: ToolCall = { id: 'budget-partial-report', name: 'write_document',
+        arguments: JSON.stringify({ title: 'Частичное исследование — найденные материалы', markdown }) };
+      yield { type: 'tool_call', step: steps, call };
+      const result = await runTool(writer, call, input.signal);
+      calls.push({ call, result });
+      input.onToolResult?.({ call, result });
+      yield { type: 'tool_result', step: steps, call, result };
+      if (result.ok === false) throw new Error('Не удалось сохранить частичный отчёт: ' + result.content);
+      answer = markdown;
+    } else {
+      throw new Error('Исследование завершилось без прочитанных источников; сохранять подтверждённые находки нечего.');
+    }
+  }
+  if (answer) return { text: answer, calls, messages, steps, truncated };
+  // Return the final model text, if available.
   const lastText = [...messages].reverse().find((m) => m.role === 'assistant' && m.content);
   return { text: lastText?.content ?? '', calls, messages, steps, truncated };
 }

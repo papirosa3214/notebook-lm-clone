@@ -107,3 +107,32 @@ describe('агентный цикл', () => {
     expect(search.calls).toHaveLength(3);
   });
 });
+
+
+describe('сохранение при исчерпании бюджета', () => {
+  it('после поиска оставляет отдельный ход для записи', async () => {
+    const read = tool('web_get', 'Прочитанный источник');
+    const write = tool('write_document');
+    const result = await runAgentToResult({
+      provider: fakeProvider([
+        { calls: [{ name: 'web_get', args: '{}' }] },
+        { calls: [{ name: 'write_document', args: '{"title":"Частичный отчёт","markdown":"Найденное [1]"}' }] },
+      ]), messages: [], tools: [read, write], maxSteps: 1,
+    });
+    expect(write.calls).toHaveLength(1);
+    expect(result.truncated).toBe(true);
+  });
+
+  it('сохраняет дословные находки, если модель не вызвала запись', async () => {
+    const read = tool('web_get', 'Материал источника');
+    const write = tool('write_document');
+    const result = await runAgentToResult({
+      provider: fakeProvider([
+        { calls: [{ name: 'web_get', args: '{}' }] }, { text: 'Не завершено' },
+      ]), messages: [], tools: [read, write], maxSteps: 1,
+    });
+    expect(write.calls).toHaveLength(1);
+    expect(String(write.calls[0].markdown)).toContain('Материал источника');
+    expect(result.text).toContain('Частичное исследование');
+  });
+});

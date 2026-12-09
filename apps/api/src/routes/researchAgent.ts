@@ -32,7 +32,7 @@ interface AgentRequest {
   question: string;
   provider?: string;
   model?: string;
-  /** hard cap on model turns; default 8, ceiling 16 */
+  /** hard cap on model turns; default 20, ceiling 20 */
   maxSteps?: number;
 }
 
@@ -77,8 +77,20 @@ export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
       .all()
       .map((row) => row.title);
 
+    // `req.raw` fires `close` as soon as the request BODY is read, which is
+    // before the model ever speaks — subscribing there aborted every run at
+    // step 1 (owner 09.12.2026, live check: stream stopped after step_start,
+    // no tool calls, no artifact). The response stream closing is the real
+    // "client went away": abort only while it is still unfinished, and close
+    // the model loop after our own `end()`.
     const abort = new AbortController();
-    req.raw.on('close', () => abort.abort());
+    // IncomingMessage fires `close` even on a normal, fully read request —
+    // that aborted every run before the model spoke. Only a real client
+    // disconnect is an abort: Node reports it as `aborted` on the request.
+    let finished = false;
+    req.raw.on('aborted', () => {
+      if (!finished) abort.abort();
+    });
 
     let mcpConnections: Awaited<ReturnType<typeof connectMcpServers>> = [];
     try {
@@ -121,7 +133,7 @@ export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
         },
         messages: researchMessages(question, sourceTitles),
         tools,
-        maxSteps: Math.min(Math.max(body.maxSteps ?? 8, 1), 16),
+        maxSteps: Math.min(Math.max(body.maxSteps ?? 20, 1), 20),
         onToolResult: (entry) => runCalls.push(entry),
         signal: abort.signal,
       });
@@ -166,10 +178,12 @@ export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
         gatePassed: gate.ok,
       });
     } catch (error) {
+      console.error('[research-agent] run failed:', (error as Error).message);
       if (!abort.signal.aborted) {
         send({ type: 'error', message: (error as Error).message });
       }
     } finally {
+      finished = true;
       await closeMcpConnections(mcpConnections);
       reply.raw.end();
     }
