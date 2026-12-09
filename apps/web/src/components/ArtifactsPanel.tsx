@@ -1,3 +1,4 @@
+import { NoteMarkdown } from './NoteMarkdown';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../lib/api';
@@ -349,6 +350,7 @@ function MarkdownEditor({
   value: string;
   onChange: (next: string) => void;
 }) {
+  const [preview, setPreview] = useState(true);
   const taRef = useRef<HTMLTextAreaElement | null>(null);
   const [menu, setMenu] = useState<{
     selection: string;
@@ -378,7 +380,13 @@ function MarkdownEditor({
 
   return (
     <>
+      <div className="flex gap-2 mb-2" role="group" aria-label="Режим заметки">
+        <button type="button" className="btn" aria-pressed={preview} onClick={() => setPreview(true)}>Просмотр</button>
+        <button type="button" className="btn" aria-pressed={!preview} onClick={() => setPreview(false)}>Редактировать</button>
+      </div>
+      {preview && <div className="min-h-0 flex-1 overflow-y-auto p-3"><NoteMarkdown text={value} /></div>}
       <textarea
+        hidden={preview}
         ref={taRef}
         className="textarea min-h-0 flex-1 font-mono text-[13px] leading-relaxed"
         value={value}
@@ -395,7 +403,7 @@ function MarkdownEditor({
         placeholder="Текст заметки в Markdown…"
         data-testid="markdown-editor"
       />
-      {menu && (
+      {!preview && menu && (
         <AiEditMenu
           artifactId={artifactId}
           fullText={value}
