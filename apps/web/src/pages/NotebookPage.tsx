@@ -322,7 +322,7 @@ export default function NotebookPage() {
 
   return (
     <SourceScopeProvider notebookId={notebookId} sources={sources.data?.sources}>
-      <div className="flex h-[100dvh] flex-col bg-canvas">
+      <div className="notebook-page flex h-[100dvh] flex-col bg-canvas">
       {/* ---- Top header ---- */}
       <header className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 min-[640px]:px-6 pt-safe pl-safe pr-safe"
         style={{ borderColor: 'rgb(var(--nb-border))' }}>

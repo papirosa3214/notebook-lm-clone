@@ -416,3 +416,12 @@
   .note-mode .btn { flex: 1; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 13px; }
   .note-mode .btn[aria-pressed="true"] { background: rgb(var(--nb-surface)); box-shadow: 0 1px 3px #0002; }
 }
+
+@media (max-width: 639px) {
+ .notebook-page > header { padding: 6px 10px; min-height: 38px; }
+ .notebook-page > header h1 { font-size: 14px; }
+ .notebook-composer .chat-options { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100vw - 86px); }
+ .notebook-composer .chat-options > div { flex-shrink: 0; max-width: 145px; }
+ .notebook-composer .chat-options select { max-width: 95px; font-size: 11px; }
+ .notebook-composer textarea { min-height: 36px; max-height: 72px; font-size: 14px; }
+}

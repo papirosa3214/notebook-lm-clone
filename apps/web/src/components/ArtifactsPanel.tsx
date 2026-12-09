@@ -385,8 +385,7 @@ function MarkdownEditor({
         <button type="button" className="btn" aria-pressed={!preview} onClick={() => setPreview(false)}>Редактировать</button>
       </div>
       {preview && <div className="min-h-0 flex-1 overflow-y-auto p-3"><NoteMarkdown text={value} /></div>}
-      <textarea
-        hidden={preview}
+      {!preview && <textarea
         ref={taRef}
         className="textarea min-h-0 flex-1 resize-none font-mono text-[13px] leading-relaxed"
         value={value}
@@ -402,7 +401,7 @@ function MarkdownEditor({
         }}
         placeholder="Текст заметки в Markdown…"
         data-testid="markdown-editor"
-      />
+      />}
       {!preview && menu && (
         <AiEditMenu
           artifactId={artifactId}
