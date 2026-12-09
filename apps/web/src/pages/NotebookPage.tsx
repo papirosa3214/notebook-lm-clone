@@ -16,6 +16,7 @@ import { SummaryPanel } from '../components/SummaryPanel';
 import { AudioOverviewDialog } from '../components/AudioOverviewDialog';
 import { StudioReportDialog } from '../components/StudioReportDialog';
 import { DeepResearchDialog } from '../components/DeepResearchDialog';
+import { ResearchAgentDialog } from '../components/ResearchAgentDialog';
 import { ShareDialog } from '../components/ShareDialog';
 import { ResizableDivider, CollapsedRail } from '../components/ResizableDivider';
 import { useTheme } from '../hooks/useTheme';
@@ -208,6 +209,13 @@ export default function NotebookPage() {
       run: () => setShowDeepResearchDialog(true),
     },
     {
+      id: 'research-agent',
+      label: '🧭 Агент-исследователь',
+      hint: 'сам выбирает инструменты; число без источника не пройдёт',
+      keywords: ['agent', 'research', 'агент', 'исследователь', 'инструменты'],
+      run: () => setShowResearchAgentDialog(true),
+    },
+    {
       id: 'collapse-sources',
       label: '📚 Скрыть источники',
       hint: 'левая панель',
@@ -248,6 +256,7 @@ export default function NotebookPage() {
   const [showAudioDialog, setShowAudioDialog] = useState(false);
   const [showStudioDialog, setShowStudioDialog] = useState(false);
   const [showDeepResearchDialog, setShowDeepResearchDialog] = useState(false);
+  const [showResearchAgentDialog, setShowResearchAgentDialog] = useState(false);
   const [showShareDialog, setShowShareDialog] = useState(false);
 
   // Live drag — drives both the visible width (via setLayout) and the
@@ -674,6 +683,12 @@ export default function NotebookPage() {
           notebookId={notebookId}
           onClose={() => setShowDeepResearchDialog(false)}
           onCreated={() => setMobileTab('artifacts')}
+        />
+      )}
+      {showResearchAgentDialog && (
+        <ResearchAgentDialog
+          notebookId={notebookId}
+          onClose={() => setShowResearchAgentDialog(false)}
         />
       )}
       {showShareDialog && (

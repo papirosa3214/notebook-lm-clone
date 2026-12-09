@@ -1,0 +1,177 @@
+import type { FastifyPluginAsync } from 'fastify';
+import { eq } from 'drizzle-orm';
+import { nanoid } from 'nanoid';
+import { getDb } from '../db/index.js';
+import { notebooks, sources } from '../db/schema.js';
+import { config } from '../config.js';
+import { getProvider } from '../providers/index.js';
+import { runAgent } from '../lib/agent/loop.js';
+import { researcherTools } from '../lib/agent/tools.js';
+import { researchMessages } from '../lib/agent/prompts.js';
+import { checkAnswer, gateSummary } from '../lib/agent/gates.js';
+import { corpusStats } from '../lib/agent/corpus.js';
+import {
+  closeMcpConnections,
+  configuredMcpServers,
+  connectMcpServers,
+  mcpAgentTools,
+} from '../lib/mcp/client.js';
+
+/**
+ * POST /api/notebooks/:id/research-agent
+ *
+ * The research agent: a model with seven tools that decides itself what to
+ * read, what to keep and when the answer is ready. One SSE stream carries
+ * every step, so the UI can show the work instead of a spinner.
+ *
+ * Distinct from /deep-research on purpose: that route is a fixed pipeline
+ * (plan queries → search → ingest → synthesize). This route has no fixed
+ * phases — the only fixed things are the step budget and the answer gate.
+ */
+interface AgentRequest {
+  question: string;
+  provider?: string;
+  model?: string;
+  /** hard cap on model turns; default 8, ceiling 16 */
+  maxSteps?: number;
+}
+
+export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
+  app.post<{ Params: { id: string } }>('/api/notebooks/:id/research-agent', async (req, reply) => {
+    const body = (req.body ?? {}) as AgentRequest;
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    if (!question) return reply.code(400).send({ error: 'question is required' });
+
+    const db = getDb();
+    const notebook = db.select().from(notebooks).where(eq(notebooks.id, req.params.id)).get();
+    if (!notebook) return reply.code(404).send({ error: 'notebook not found' });
+
+    const providerId = (body.provider ?? notebook.defaultProvider) as
+      | 'ollama'
+      | 'anthropic'
+      | 'openai'
+      | 'minimax'
+      | 'chatgpt'
+      | 'opencode-go';
+    const model = body.model ?? notebook.defaultModel;
+    const provider = getProvider(providerId);
+    if (provider.supportsTools === false) {
+      return reply.code(409).send({
+        error: `провайдер ${providerId} не поддерживает инструменты — выберите другой`,
+      });
+    }
+
+    reply.raw.writeHead(200, {
+      'Content-Type': 'text/event-stream',
+      'Cache-Control': 'no-cache',
+      Connection: 'keep-alive',
+      'X-Accel-Buffering': 'no',
+    });
+    const send = (event: unknown) => reply.raw.write(`data: ${JSON.stringify(event)}\n\n`);
+
+    const runId = nanoid(12);
+    const sourceTitles = db
+      .select({ title: sources.title })
+      .from(sources)
+      .where(eq(sources.notebookId, req.params.id))
+      .all()
+      .map((row) => row.title);
+
+    const abort = new AbortController();
+    req.raw.on('close', () => abort.abort());
+
+    let mcpConnections: Awaited<ReturnType<typeof connectMcpServers>> = [];
+    try {
+      const tools = researcherTools({ notebookId: req.params.id, runId, providerId });
+      send({ type: 'run', runId, steps: [], tools: tools.map((tool) => tool.definition.name) });
+
+      // MCP servers add their own tools. A broken server is reported, not fatal.
+      mcpConnections = await connectMcpServers(configuredMcpServers(), (serverId, error) => {
+        send({ type: 'mcp_error', server: serverId, message: error.message });
+      });
+      for (const connection of mcpConnections) {
+        tools.push(...mcpAgentTools(connection));
+        send({
+          type: 'mcp_connected',
+          server: connection.server.id,
+          tools: connection.tools.map((tool) => tool.name),
+        });
+      }
+
+      const iterator = runAgent({
+        provider: {
+          chat: (request) =>
+            provider.chat({
+              providerId,
+              model,
+              messages: request.messages,
+              context: [],
+              temperature: request.temperature ?? 0.3,
+              maxTokens: request.maxTokens ?? 2000,
+              tools: request.tools,
+            }),
+        },
+        messages: researchMessages(question, sourceTitles),
+        tools,
+        maxSteps: Math.min(Math.max(body.maxSteps ?? 8, 1), 16),
+        signal: abort.signal,
+      });
+
+      let next = await iterator.next();
+      while (!next.done) {
+        const event = next.value;
+        if (event.type === 'text' && event.text) send({ type: 'token', step: event.step, text: event.text });
+        if (event.type === 'step_start') send({ type: 'step', step: event.step, state: 'start' });
+        if (event.type === 'tool_call' && event.call) {
+          send({ type: 'tool_call', step: event.step, call: event.call });
+        }
+        if (event.type === 'tool_result' && event.call && event.result) {
+          send({
+            type: 'tool_result',
+            step: event.step,
+            call: event.call,
+            ok: event.result.ok !== false,
+            preview: event.result.content.slice(0, 600),
+          });
+        }
+        next = await iterator.next();
+      }
+
+      const result = next.value;
+      const gate = checkAnswer(result.text, result.calls);
+      send({
+        type: 'gate',
+        ok: gate.ok,
+        coverage: gate.coverage,
+        problems: gate.problems,
+        sourceTools: gate.sourceTools,
+        summary: gateSummary(gate),
+      });
+      send({
+        type: 'done',
+        runId,
+        steps: result.steps,
+        truncated: result.truncated,
+        toolCalls: result.calls.map((entry) => entry.call.name),
+        corpus: corpusStats(runId),
+        gatePassed: gate.ok,
+      });
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        send({ type: 'error', message: (error as Error).message });
+      }
+    } finally {
+      await closeMcpConnections(mcpConnections);
+      reply.raw.end();
+    }
+  });
+
+  /** Corpus of one run, for the UI badge: what the agent actually kept. */
+  app.get<{ Params: { id: string; runId: string } }>(
+    '/api/notebooks/:id/research-agent/:runId/corpus',
+    async (req, reply) => {
+      if (!config.CORPUS_DIR) return reply.code(503).send({ error: 'corpus disabled' });
+      return corpusStats(req.params.runId);
+    },
+  );
+};

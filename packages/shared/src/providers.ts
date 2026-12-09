@@ -3,6 +3,8 @@ import type {
   ChatMessage as ChatMessageT,
   CitationChunk as CitationChunkT,
   ChatRole as ChatRoleT,
+  ToolCall as ToolCallT,
+  ToolDefinition as ToolDefinitionT,
 } from './index.js';
 
 // Re-export types so downstream code can keep importing them from '@notebook/shared/providers'.
@@ -10,6 +12,8 @@ export type ProviderId = ProviderIdT;
 export type ChatMessage = ChatMessageT;
 export type CitationChunk = CitationChunkT;
 export type ChatRole = ChatRoleT;
+export type ToolCall = ToolCallT;
+export type ToolDefinition = ToolDefinitionT;
 
 /**
  * Streaming chat delta from an LLM provider.
@@ -20,6 +24,8 @@ export interface ChatStreamEvent {
   text?: string;
   /** finished: backend signalled end-of-stream */
   done?: boolean;
+  /** one complete tool call the model asked for (arguments already assembled) */
+  toolCall?: ToolCall;
 }
 
 export interface ProviderChatRequest {
@@ -33,6 +39,8 @@ export interface ProviderChatRequest {
   maxTokens?: number;
   /** id of the provider, useful for log lines */
   providerId: ProviderId;
+  /** tools the model may call this turn; providers without support ignore it */
+  tools?: ToolDefinition[];
 }
 
 export interface LLMProvider {
@@ -43,6 +51,8 @@ export interface LLMProvider {
   listModels(): Promise<string[]>;
   /** stream a chat completion; must yield ChatStreamEvents */
   chat(req: ProviderChatRequest): AsyncIterable<ChatStreamEvent>;
+  /** true when this provider forwards `tools` and emits `toolCall` events */
+  readonly supportsTools?: boolean;
 }
 
 /**

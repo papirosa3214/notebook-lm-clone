@@ -29,6 +29,16 @@ const schema = z.object({
   // Storage
   DB_PATH: z.string().default('./data/notebook.db'),
 
+  // Research corpus (full texts of harvested sources, one JSONL per run).
+  // Separate from the vector store on purpose: a citation needs a line number,
+  // and re-indexing must not change the text a claim was checked against.
+  CORPUS_DIR: z.string().default('./data/corpus'),
+
+  // MCP servers the agent may use, JSON array:
+  // [{"id":"zotero","url":"http://127.0.0.1:8081/mcp"},
+  //  {"id":"files","command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/tmp"]}]
+  MCP_SERVERS: z.string().optional(),
+
   // ASR (local Whisper). Used by the "YouTube → распознать" flow.
   // Default points at a locally-running whisper-server on the same host.
   WHISPER_BASE_URL: z.string().url().default('http://127.0.0.1:8000'),

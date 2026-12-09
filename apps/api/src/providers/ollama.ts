@@ -1,9 +1,20 @@
 import { config } from '../config.js';
 import type { ChatStreamEvent, LLMProvider, ProviderChatRequest } from '@notebook/shared/providers';
 
+/** Ollama returns tool arguments as an object; the contract carries JSON text. */
+function safeJson(value: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(value || '{}');
+    return typeof parsed === 'object' && parsed ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 export class OllamaProvider implements LLMProvider {
   readonly id = 'ollama' as const;
   readonly defaultModel = 'qwen3.6-27b-iq4-16k:latest';
+  readonly supportsTools = true;
 
   async listModels(): Promise<string[]> {
     const res = await fetch(`${config.OLLAMA_BASE_URL}/api/tags`);
@@ -13,11 +24,31 @@ export class OllamaProvider implements LLMProvider {
   }
 
   async *chat(req: ProviderChatRequest): AsyncIterable<ChatStreamEvent> {
-    // Map to Ollama chat API; system prompt goes in as a system message
-    const messages = req.messages.map((m) => ({ role: m.role, content: m.content }));
+    // Map to Ollama chat API; system prompt goes in as a system message.
+    // Tool turns follow the OpenAI shape: assistant.tool_calls + role='tool'.
+    const messages = req.messages.map((m) =>
+      m.role === 'assistant' && m.toolCalls?.length
+        ? {
+            role: 'assistant',
+            content: m.content,
+            tool_calls: m.toolCalls.map((c) => ({
+              function: { name: c.name, arguments: safeJson(c.arguments) },
+            })),
+          }
+        : m.role === 'tool'
+          ? { role: 'tool', content: m.content, tool_name: m.toolName ?? '' }
+          : { role: m.role, content: m.content });
     const body = JSON.stringify({
       model: req.model,
       messages,
+      ...(req.tools?.length
+        ? {
+            tools: req.tools.map((tool) => ({
+              type: 'function',
+              function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+            })),
+          }
+        : {}),
       stream: true,
       // Disable "thinking" chain on qwen3.x models — without it qwen3.6-27b
       // spends ~25s of internal reasoning before any visible token. See
@@ -65,6 +96,21 @@ export class OllamaProvider implements LLMProvider {
           const obj = JSON.parse(line);
           const text = obj.message?.content;
           if (text) yield { text };
+          const calls = obj.message?.tool_calls;
+          if (Array.isArray(calls)) {
+            for (const call of calls) {
+              const fn = call?.function ?? {};
+              if (typeof fn.name === 'string' && fn.name) {
+                yield {
+                  toolCall: {
+                    id: String(call.id ?? `ollama_${fn.name}_${Date.now()}`),
+                    name: fn.name,
+                    arguments: JSON.stringify(fn.arguments ?? {}),
+                  },
+                };
+              }
+            }
+          }
           if (obj.done) {
             yield { done: true };
             return;

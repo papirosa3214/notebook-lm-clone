@@ -21,6 +21,7 @@ import { exportRoutes } from './routes/export.js';
 import { suggestionRoutes } from './routes/suggestions.js';
 import { aiEditRoutes } from './routes/aiEdit.js';
 import { deepResearchRoutes } from './routes/deepResearch.js';
+import { researchAgentRoutes } from './routes/researchAgent.js';
 import { youtubeCookieRoutes } from './routes/youtube.js';
 
 /**
@@ -78,6 +79,7 @@ export async function buildApp(
   await app.register(suggestionRoutes);
   await app.register(aiEditRoutes);
   await app.register(deepResearchRoutes);
+  await app.register(researchAgentRoutes);
   await app.register(youtubeCookieRoutes);
 
   return app;

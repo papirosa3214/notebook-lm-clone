@@ -5,6 +5,7 @@ import { subscriptionEvents } from './subscriptionStream.js';
 export class ChatGptPlanProvider implements LLMProvider {
   readonly id = 'chatgpt' as const;
   readonly defaultModel = 'gpt-6.1-sol';
+  readonly supportsTools = true;
   private catalogue?: { at: number; models: string[] };
 
   async listModels() {
@@ -24,13 +25,27 @@ export class ChatGptPlanProvider implements LLMProvider {
   async *chat(req: ProviderChatRequest): AsyncIterable<ChatStreamEvent> {
     const token = await planAccessToken();
     if (!(await this.listModels()).includes(req.model)) throw new Error('Выберите модель из списка подписки ChatGPT');
+    // Responses API: tool calls are `function_call` output items, tool answers
+    // go back as `function_call_output` items keyed by call_id.
+    const input: unknown[] = [];
+    for (const m of req.messages) {
+      if (m.role === 'tool') {
+        input.push({ type: 'function_call_output', call_id: m.toolCallId, output: m.content });
+        continue;
+      }
+      input.push({ role: m.role === 'system' ? 'developer' : m.role, content: m.content });
+      for (const call of m.toolCalls ?? []) {
+        input.push({ type: 'function_call', call_id: call.id, name: call.name, arguments: call.arguments });
+      }
+    }
+    const tools = req.tools?.map((tool) => ({
+      type: 'function', name: tool.name, description: tool.description, parameters: tool.parameters,
+    }));
     const r = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
       redirect: 'error', signal: AbortSignal.timeout(120_000),
-      body: JSON.stringify({ model: req.model, store: false, stream: true,
-        input: req.messages.map(({ role, content }) => ({
-          role: role === 'system' ? 'developer' : role, content,
-        })) }),
+      body: JSON.stringify({ model: req.model, store: false, stream: true, input,
+        ...(tools?.length ? { tools, tool_choice: 'auto' } : {}) }),
     });
     if (!r.ok || !r.body) throw new Error('Подписка ChatGPT: запрос отклонён (HTTP ' + r.status + ')');
     for await (const data of subscriptionEvents(r.body)) {
@@ -42,6 +57,15 @@ export class ChatGptPlanProvider implements LLMProvider {
         yield { done: true }; return;
       }
       if (event.type === 'response.output_text.delta' && typeof event.delta === 'string') yield { text: event.delta };
+      if (event.type === 'response.output_item.done' && event.item?.type === 'function_call') {
+        yield {
+          toolCall: {
+            id: String(event.item.call_id ?? event.item.id ?? ''),
+            name: String(event.item.name ?? ''),
+            arguments: typeof event.item.arguments === 'string' ? event.item.arguments : '{}',
+          },
+        };
+      }
     }
     throw new Error('Поток ChatGPT прервался до завершения');
   }

@@ -8,12 +8,33 @@ export type SourceKind = z.infer<typeof SourceKindSchema>;
 export const ProviderIdSchema = z.enum(['anthropic', 'openai', 'ollama', 'minimax', 'opencode-go', 'chatgpt']);
 export type ProviderId = z.infer<typeof ProviderIdSchema>;
 
-export const ChatRoleSchema = z.enum(['system', 'user', 'assistant']);
+export const ChatRoleSchema = z.enum(['system', 'user', 'assistant', 'tool']);
 export type ChatRole = z.infer<typeof ChatRoleSchema>;
+
+/** One call the model asked for: name, JSON arguments, provider-side id. */
+export const ToolCallSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  arguments: z.string(),
+});
+export type ToolCall = z.infer<typeof ToolCallSchema>;
+
+/** Tool the model may call. `parameters` is plain JSON Schema. */
+export const ToolDefinitionSchema = z.object({
+  name: z.string(),
+  description: z.string(),
+  parameters: z.record(z.unknown()),
+});
+export type ToolDefinition = z.infer<typeof ToolDefinitionSchema>;
 
 export const ChatMessageSchema = z.object({
   role: ChatRoleSchema,
   content: z.string(),
+  /** role='assistant' turn that asked for tools */
+  toolCalls: z.array(ToolCallSchema).optional(),
+  /** role='tool' answer to one call */
+  toolCallId: z.string().optional(),
+  toolName: z.string().optional(),
 });
 export type ChatMessage = z.infer<typeof ChatMessageSchema>;
 
