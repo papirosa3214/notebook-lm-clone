@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
 import { streamChat } from '../lib/stream';
 import { buildChatHistory } from '../lib/chatHistory';
@@ -82,7 +82,39 @@ function ToolbarSelect<T extends string>({
   title?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const [bounds, setBounds] = useState({ height: 288, width: 280, below: false });
   const ref = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const menuId = useId();
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const viewport = window.visualViewport;
+    const measure = () => {
+      const anchor = ref.current?.getBoundingClientRect();
+      if (!anchor) return;
+      const top = viewport?.offsetTop ?? 0;
+      const bottom = top + (viewport?.height ?? window.innerHeight);
+      const above = anchor.top - top - 14;
+      const below = bottom - anchor.bottom - 14;
+      const openBelow = above < 112 && below > above;
+      const right = (viewport?.offsetLeft ?? 0) + (viewport?.width ?? window.innerWidth);
+      setBounds({ height: Math.max(0, Math.min(288, openBelow ? below : above)),
+        width: Math.max(0, Math.min(320, right - anchor.left - 8)), below: openBelow });
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    viewport?.addEventListener('resize', measure);
+    viewport?.addEventListener('scroll', measure);
+    const observer = new ResizeObserver(measure);
+    if (ref.current) observer.observe(ref.current);
+    return () => {
+      window.removeEventListener('resize', measure);
+      viewport?.removeEventListener('resize', measure);
+      viewport?.removeEventListener('scroll', measure);
+      observer.disconnect();
+    };
+  }, [open]);
 
   // Close on outside click
   useEffect(() => {
@@ -97,9 +129,20 @@ function ToolbarSelect<T extends string>({
   const current = options.find((o) => o.value === value);
 
   return (
-    <div ref={ref} className="relative" data-testid={testId} title={title}>
+    <div ref={ref} className="relative" data-testid={testId} title={title}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && open) {
+          e.stopPropagation();
+          setOpen(false);
+          button.current?.focus();
+        }
+      }}
+    >
       <button
+        ref={button}
         type="button"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
         className="flex cursor-pointer items-center gap-1 bg-transparent py-0.5 text-xs font-medium text-ink hover:text-accent focus:outline-none"
         onClick={() => setOpen((p) => !p)}
       >
@@ -112,19 +155,21 @@ function ToolbarSelect<T extends string>({
 
       {open && (
         <div
-          className="absolute bottom-full left-0 z-50 mb-1.5 min-w-max overflow-hidden rounded-xl border bg-surface shadow-lg"
-          style={{ borderColor: 'rgb(var(--nb-border))' }}
+          id={menuId}
+          className={`absolute left-0 z-50 w-max touch-pan-y overflow-x-hidden overflow-y-auto overscroll-contain rounded-xl border bg-surface shadow-lg ${bounds.below ? 'top-full mt-1.5' : 'bottom-full mb-1.5'}`}
+          style={{ borderColor: 'rgb(var(--nb-border))', maxHeight: bounds.height, maxWidth: bounds.width }}
         >
           {options.map((o) => (
             <button
               key={o.value}
               type="button"
-              className={`flex w-full items-center px-3 py-2 text-left text-xs transition-colors hover:bg-surface-tint ${
+              className={`block w-full break-words px-3 py-2 text-left text-xs transition-colors hover:bg-surface-tint ${
                 o.value === value ? 'font-semibold text-accent' : 'text-ink'
               }`}
               onClick={() => {
                 onChange(o.value);
                 setOpen(false);
+                button.current?.focus();
               }}
             >
               {o.label}
