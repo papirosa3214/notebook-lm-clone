@@ -35,6 +35,46 @@ describe('гейты ответа', () => {
   });
 });
 
+describe('гейт: любое число требует источника', () => {
+  it('сумма без ссылки не проходит', () => {
+    const report = checkAnswer('Выручка составила 500 рублей.', withSources);
+    expect(report.ok).toBe(false);
+    expect(report.unsupportedNumbers[0]?.text).toContain('500');
+  });
+
+  it('год, количество и версия тоже считаются числами', () => {
+    const report = checkAnswer('В 2024 году вышло 3 релиза версии 2.1 [1].', withSources);
+    expect(report.ok).toBe(true);
+    expect(report.unsupportedNumbers).toHaveLength(0);
+  });
+
+  it('ссылка в другом предложении той же строки не покрывает число', () => {
+    const report = checkAnswer('Точность 42%. Рост подтверждён отчётом [1].', withSources);
+    expect(report.ok).toBe(false);
+    expect(report.unsupportedNumbers[0]?.text).toContain('42');
+  });
+
+  it('код, ссылки, URL и нумерация списка — не утверждения', () => {
+    const { unsupportedNumbers, coverage } = checkCitations(
+      '1. Смотри `v1.2` и https://example.com/2024/page\n2. Вывод без чисел.\n',
+    );
+    expect(unsupportedNumbers).toHaveLength(0);
+    expect(coverage).toBe(100);
+  });
+
+  it('число в заголовке или таблице тоже требует ссылки', () => {
+    const heading = checkCitations('## Рост на 40%\n');
+    expect(heading.unsupportedNumbers).toHaveLength(1);
+    const table = checkCitations('| метрика | 77 |\n');
+    expect(table.unsupportedNumbers).toHaveLength(1);
+  });
+
+  it('покрытие считается по тезисам, а не по строкам', () => {
+    const { coverage } = checkCitations('Рост 20% [1]. Падение 10%.');
+    expect(coverage).toBe(50);
+  });
+});
+
 describe('промпт исследования', () => {
   it('требует источник у каждого числа и сохранение документа', () => {
     expect(RESEARCH_SYSTEM_PROMPT).toContain('Нет источника — нет числа');
