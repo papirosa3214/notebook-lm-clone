@@ -80,7 +80,7 @@ export function ArtifactsPanel({ notebookId, prefilled, onConsumedPrefilled }: P
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col bg-canvas">
       {/* Header */}
-      <div className="flex items-center justify-between px-4 pt-4 pb-2">
+      <div className={selected ? "hidden min-[640px]:flex items-center justify-between px-4 pt-4 pb-2" : "flex items-center justify-between px-4 pt-4 pb-2"}>
         <h2 className="text-[13px] font-semibold tracking-tight text-ink">
           Заметки
           {artifacts.data && artifacts.data.artifacts.length > 0 && (
@@ -132,7 +132,7 @@ export function ArtifactsPanel({ notebookId, prefilled, onConsumedPrefilled }: P
       )}
 
       {/* List */}
-      <div className="flex-1 overflow-y-auto px-4 pb-4">
+      <div className={selected ? "flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-2 min-[640px]:px-4 min-[640px]:pb-4" : "min-h-0 flex-1 overflow-y-auto px-4 pb-4"}>
         {artifacts.isLoading && (
           <div className="space-y-2">
             {[0, 1, 2].map((i) => (
@@ -247,12 +247,12 @@ function ArtifactEditor({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col animate-fade-up">
-      <div className="mb-2 flex items-center justify-between gap-2">
+      <div className="note-actions mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
         <button onClick={onClose} className="btn btn-ghost text-xs">
           <ArrowLeftIcon size={13} />
           К списку
         </button>
-        <div className="flex gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           <a
             href={api.artifactDownloadUrl(artifact.id)}
             download
@@ -280,7 +280,7 @@ function ArtifactEditor({
         </div>
       </div>
       <input
-        className="input mb-2 text-base font-semibold"
+        className="input mb-2 shrink-0 text-base font-semibold"
         value={title}
         onChange={(e) => {
           setTitle(e.target.value);
@@ -380,7 +380,7 @@ function MarkdownEditor({
 
   return (
     <>
-      <div className="flex gap-2 mb-2" role="group" aria-label="Режим заметки">
+      <div className="note-mode flex shrink-0 gap-1 mb-2 rounded-xl bg-surface-tint p-1" role="group" aria-label="Режим заметки">
         <button type="button" className="btn" aria-pressed={preview} onClick={() => setPreview(true)}>Просмотр</button>
         <button type="button" className="btn" aria-pressed={!preview} onClick={() => setPreview(false)}>Редактировать</button>
       </div>

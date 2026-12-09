@@ -410,3 +410,9 @@
   .notebook-composer select { max-width: 120px; }
   .notebook-composer .text-muted.text-center { display: none; }
 }
+
+@media (max-width: 639px) {
+  .note-actions .btn { min-height: 36px; padding: 6px 10px; white-space: nowrap; }
+  .note-mode .btn { flex: 1; min-width: 0; min-height: 36px; padding: 6px 8px; font-size: 13px; }
+  .note-mode .btn[aria-pressed="true"] { background: rgb(var(--nb-surface)); box-shadow: 0 1px 3px #0002; }
+}
