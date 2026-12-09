@@ -15,6 +15,13 @@ export const subscriptionsRoutes: FastifyPluginAsync = async (app) => {
   });
   if (disabled()) return;
 
+  // The browser's empty sign-in form still carries the HTML form content type.
+  // Scope the parser to these routes; the sign-in endpoint does not read form fields.
+  app.addContentTypeParser('application/x-www-form-urlencoded', {
+    parseAs: 'string',
+    bodyLimit: 1024,
+  }, (_request, _body, done) => done(null, undefined));
+
   app.post('/api/subscriptions/chatgpt/connect', async (req, reply) => {
     if (req.headers.origin !== config.SUBSCRIPTION_ORIGIN) return reply.code(403).send({ error: 'Forbidden' });
     const data = await signIn();
