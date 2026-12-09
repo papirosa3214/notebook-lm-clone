@@ -49,6 +49,12 @@ export interface RunAgentInput {
   tools: AgentTool[];
   /** hard cap on model turns; default 8 */
   maxSteps?: number;
+  /**
+   * Called after every tool call, in order, before its result reaches the
+   * model. Lets a caller (write_document) gate its output against the sources
+   * this very run has already read.
+   */
+  onToolResult?: (entry: { call: ToolCall; result: AgentToolResult }) => void;
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
@@ -124,6 +130,7 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
         ? await runTool(tool, call, input.signal)
         : { content: `unknown tool: ${call.name}`, ok: false };
       calls.push({ call, result });
+      input.onToolResult?.({ call, result });
       yield { type: 'tool_result', step, call, result };
       messages.push({
         role: 'tool',

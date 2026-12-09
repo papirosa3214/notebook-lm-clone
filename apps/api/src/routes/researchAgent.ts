@@ -8,7 +8,7 @@ import { getProvider } from '../providers/index.js';
 import { runAgent } from '../lib/agent/loop.js';
 import { researcherTools } from '../lib/agent/tools.js';
 import { researchMessages } from '../lib/agent/prompts.js';
-import { checkAnswer, gateSummary } from '../lib/agent/gates.js';
+import { checkAnswer, gateSummary, type RunCall } from '../lib/agent/gates.js';
 import { corpusStats } from '../lib/agent/corpus.js';
 import {
   closeMcpConnections,
@@ -82,7 +82,15 @@ export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
 
     let mcpConnections: Awaited<ReturnType<typeof connectMcpServers>> = [];
     try {
-      const tools = researcherTools({ notebookId: req.params.id, runId, providerId });
+      // Live list of this run's tool calls: write_document gates the markdown it
+      // is about to store against the sources actually read so far.
+      const runCalls: RunCall[] = [];
+      const tools = researcherTools({
+        notebookId: req.params.id,
+        runId,
+        providerId,
+        calls: () => runCalls,
+      });
       send({ type: 'run', runId, steps: [], tools: tools.map((tool) => tool.definition.name) });
 
       // MCP servers add their own tools. A broken server is reported, not fatal.
@@ -114,6 +122,7 @@ export const researchAgentRoutes: FastifyPluginAsync = async (app) => {
         messages: researchMessages(question, sourceTitles),
         tools,
         maxSteps: Math.min(Math.max(body.maxSteps ?? 8, 1), 16),
+        onToolResult: (entry) => runCalls.push(entry),
         signal: abort.signal,
       });
 

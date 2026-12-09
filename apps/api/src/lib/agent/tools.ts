@@ -7,6 +7,10 @@ import { fetchUrlToMarkdown } from '../../extractors/url.js';
 import { searchWeb } from '../../extractors/websearch.js';
 import type { AgentTool } from './loop.js';
 import { addCorpusItem, searchCorpus } from './corpus.js';
+import { checkAnswer, checkCitations, type RunCall } from './gates.js';
+
+/** Re-exported for callers that used to import the citation rule from here. */
+export { checkCitations };
 
 /**
  * The researcher's tools (owner 09.12.2026).
@@ -40,6 +44,12 @@ export interface ResearcherToolContext {
   runId: string;
   /** which provider/model answers — used for tool-result bookkeeping only */
   providerId?: string;
+  /**
+   * Tool calls already made in this run, in order. The loop passes a live view
+   * of its own list, so write_document can gate the markdown against the
+   * sources that were actually read before it stores anything.
+   */
+  calls?: () => RunCall[];
 }
 
 /** web_search: find candidate sources by query. */
@@ -215,6 +225,22 @@ function writeDocumentTool(context: ResearcherToolContext): AgentTool {
       const markdown = String(args.markdown ?? '');
       if (!title) return { content: 'write_document: нужен заголовок', ok: false };
       if (markdown.length < 200) return { content: `write_document: слишком короткий текст (${markdown.length} знаков)`, ok: false };
+      // Owner 30.12.2026: the gate runs on the markdown that is about to be
+      // stored, not on the final answer after the loop. A report that fails it
+      // is not written and the model gets the reasons as a tool error, so it
+      // can go back to the corpus instead of ending the run.
+      const gate = checkAnswer(markdown, context.calls?.() ?? []);
+      if (!gate.ok) {
+        return {
+          content:
+            `write_document: документ НЕ сохранён — ${gate.problems.join('; ')}.\n` +
+            (gate.unsupportedNumbers.length
+              ? gate.unsupportedNumbers.map((line) => `  строка ${line.no}: ${line.text}`).join('\n') + '\n'
+              : '') +
+            'Найди источник в корпусе и поставь [N], либо убери число. Затем вызови write_document снова.',
+          ok: false,
+        };
+      }
       const id = nanoid();
       getDb()
         .insert(artifacts)
@@ -254,39 +280,6 @@ function citeCheckTool(): AgentTool {
   };
 }
 
-/**
- * Split a draft into lines and find numbers that carry no `[N]` citation.
- * Kept here (not in gates.ts) so the tool and the gate share one rule.
- */
-export function checkCitations(markdown: string): {
-  unsupportedNumbers: { no: number; text: string }[];
-  coverage: number;
-} {
-  const lines = markdown.split('\n');
-  const unsupportedNumbers: { no: number; text: string }[] = [];
-  let citedLines = 0;
-  let countable = 0;
-  let inFence = false;
-  lines.forEach((line, index) => {
-    const trimmed = line.trim();
-    if (trimmed.startsWith('```')) {
-      inFence = !inFence;
-      return;
-    }
-    if (inFence || !trimmed || trimmed.startsWith('#')) return;
-    const hasCitation = /\[\d+\]/.test(trimmed);
-    // Percentages, ratios and numbers with units are the claims that must be sourced.
-    const numbers = trimmed.match(/\d+(?:[.,]\d+)?\s*(?:%|процент|п\.п\.|×|x\b)/gi);
-    // Coverage counts claim lines, not every sentence: a conclusion without a
-    // number cannot be "unsourced", it just has no number to source.
-    if (!hasCitation && !numbers) return;
-    countable += 1;
-    if (hasCitation) citedLines += 1;
-    else unsupportedNumbers.push({ no: index + 1, text: trimmed.slice(0, 160) });
-  });
-  const coverage = countable ? Math.round((citedLines / countable) * 100) : 100;
-  return { unsupportedNumbers, coverage };
-}
 
 /** The seven researcher tools, bound to one notebook and one run. */
 export function researcherTools(context: ResearcherToolContext): AgentTool[] {
