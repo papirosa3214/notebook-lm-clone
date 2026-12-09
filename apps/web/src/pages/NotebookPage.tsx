@@ -322,7 +322,7 @@ export default function NotebookPage() {
 
   return (
     <SourceScopeProvider notebookId={notebookId} sources={sources.data?.sources}>
-      <div className="flex h-screen flex-col bg-canvas">
+      <div className="flex h-[100dvh] flex-col bg-canvas">
       {/* ---- Top header ---- */}
       <header className="flex shrink-0 items-center justify-between gap-3 border-b px-4 py-3 min-[640px]:px-6 pt-safe pl-safe pr-safe"
         style={{ borderColor: 'rgb(var(--nb-border))' }}>
@@ -586,7 +586,7 @@ export default function NotebookPage() {
             </PanelErrorBoundary>
           </div>
 
-          <div className={mobileTab === 'artifacts' ? 'min-[640px]:hidden p-3' : 'hidden'}>
+          <div className={mobileTab === 'artifacts' ? 'flex min-h-0 flex-1 flex-col min-[640px]:hidden p-2' : 'hidden'}>
             <ArtifactsPanel
               notebookId={notebookId}
               prefilled={prefilled}
@@ -666,7 +666,7 @@ export default function NotebookPage() {
         );
       })()}
 
-      <ResearchHistory notebookId={notebookId} />
+      <div className="hidden min-[640px]:block"><ResearchHistory notebookId={notebookId} /></div>
       <CommandPalette open={paletteOpen} onClose={() => closePalette(false)} commands={commands} />
       {showAudioDialog && (
         <AudioOverviewDialog

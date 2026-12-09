@@ -402,3 +402,11 @@
     padding-top: env(safe-area-inset-top);
   }
 }
+
+/* Keep the mobile composer compact; messages own the remaining viewport. */
+@media (max-width: 639px) {
+  .notebook-composer textarea { max-height: 96px; padding-top: 8px; padding-bottom: 6px; }
+  .notebook-composer .flex-wrap { gap: 4px; }
+  .notebook-composer select { max-width: 120px; }
+  .notebook-composer .text-muted.text-center { display: none; }
+}

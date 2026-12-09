@@ -78,7 +78,7 @@ export function ArtifactsPanel({ notebookId, prefilled, onConsumedPrefilled }: P
   }, [prefilled, create.isPending]); // create.mutate is stable per react-query
 
   return (
-    <div className="flex h-full flex-col bg-canvas">
+    <div className="flex h-full min-h-0 flex-1 flex-col bg-canvas">
       {/* Header */}
       <div className="flex items-center justify-between px-4 pt-4 pb-2">
         <h2 className="text-[13px] font-semibold tracking-tight text-ink">
@@ -246,7 +246,7 @@ function ArtifactEditor({
   });
 
   return (
-    <div className="flex h-full flex-col animate-fade-up">
+    <div className="flex h-full min-h-0 flex-1 flex-col animate-fade-up">
       <div className="mb-2 flex items-center justify-between gap-2">
         <button onClick={onClose} className="btn btn-ghost text-xs">
           <ArrowLeftIcon size={13} />
@@ -306,7 +306,7 @@ function ArtifactEditor({
           />
           <label className="section-label">Сценарий</label>
           <textarea
-            className="textarea min-h-0 flex-1 font-mono text-[13px] leading-relaxed"
+            className="textarea min-h-0 flex-1 resize-none font-mono text-[13px] leading-relaxed"
             value={contentMd}
             onChange={(e) => {
               setContentMd(e.target.value);
@@ -388,7 +388,7 @@ function MarkdownEditor({
       <textarea
         hidden={preview}
         ref={taRef}
-        className="textarea min-h-0 flex-1 font-mono text-[13px] leading-relaxed"
+        className="textarea min-h-0 flex-1 resize-none font-mono text-[13px] leading-relaxed"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onSelect={refreshMenu}

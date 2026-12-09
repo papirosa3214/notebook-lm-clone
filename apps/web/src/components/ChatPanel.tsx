@@ -620,7 +620,7 @@ export function ChatPanel({ notebookId, onSaveArtifact, onOpenCitation }: Props)
       </div>
 
       {/* ---- Modern Industrial Standard Input Dock ---- */}
-      <div className="p-3 min-[640px]:p-4 max-w-4xl w-full mx-auto">
+      <div className="notebook-composer shrink-0 p-2 min-[640px]:p-4 max-w-4xl w-full mx-auto">
         <div
           className={`flex flex-col rounded-3xl border bg-surface transition-all shadow-sm focus-within:border-accent focus-within:shadow-md ${
             isDragging ? 'border-accent bg-accent-soft/30 ring-2 ring-accent' : ''
