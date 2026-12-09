@@ -12,6 +12,10 @@ const schema = z.object({
   OPENAI_API_KEY: z.string().optional(),
   OLLAMA_BASE_URL: z.string().url().default('http://192.168.1.110:11434'),
 
+  OPENCODE_GO_PI_AUTH_FILE: z.string().optional(),
+  SUBSCRIPTION_ORIGIN: z.string().url().optional(),
+  CHATGPT_STATE_DIR: z.string().optional(),
+
   // MiniMax — Anthropic-совместимый прокси (см. ~/bin/claude-minimax).
   // По умолчанию тот же URL, что использует Claude-Code-обёртка.
   MINIMAX_API_KEY: z.string().optional(),

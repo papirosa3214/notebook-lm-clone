@@ -6,9 +6,11 @@ import { getDb } from '../db/index.js';
 import { notebooks, sources } from '../db/schema.js';
 import { ensureCoverSpec } from '../lib/coverArt.js';
 
+import { ProviderIdSchema } from '@notebook/shared';
+
 const CreateBody = z.object({
   title: z.string().min(1).max(200),
-  defaultProvider: z.enum(['anthropic', 'openai', 'ollama', 'minimax']).optional(),
+  defaultProvider: ProviderIdSchema.optional(),
   defaultModel: z.string().optional(),
 });
 

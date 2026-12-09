@@ -17,6 +17,14 @@ export default function HomePage() {
   const [title, setTitle] = useState('');
   const { theme, toggle } = useTheme();
 
+  const subscriptions = useQuery({
+    queryKey: ['subscription-status'],
+    queryFn: async () => {
+      const r = await fetch('/api/subscriptions', { cache: 'no-store' });
+      if (!r.ok) return null;
+      return r.json() as Promise<{ chatgptEnabled: boolean; chatgptConnected: boolean; openCodeGoEnabled: boolean }>;
+    },
+  });
   const notebooks = useQuery({
     queryKey: ['notebooks'],
     queryFn: api.listNotebooks,
@@ -50,6 +58,19 @@ export default function HomePage() {
           {theme === 'dark' ? <SunIcon size={18} /> : <MoonIcon size={18} />}
         </button>
       </header>
+
+      {(subscriptions.data?.chatgptEnabled || subscriptions.data?.openCodeGoEnabled) && (
+        <div className="mb-5 flex flex-wrap items-center gap-3 text-sm text-muted">
+          {subscriptions.data.openCodeGoEnabled && <span>OpenCode Go</span>}
+          {subscriptions.data.chatgptEnabled && (
+            <form method="post" action="/api/subscriptions/chatgpt/connect">
+              <button type="submit" className="btn">
+                {subscriptions.data.chatgptConnected ? 'ChatGPT: обновить вход' : 'Войти через ChatGPT'}
+              </button>
+            </form>
+          )}
+        </div>
+      )}
 
       {/* ---- Hero / create card ---- */}
       <div className="card-pop mb-10 flex flex-col gap-5 p-6 md:flex-row md:items-center md:justify-between md:p-8">

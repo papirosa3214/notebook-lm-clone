@@ -1,7 +1,7 @@
 // All types inferred from backend responses — kept hand-written to avoid an
 // extra dep on zod in the frontend bundle.
 
-export type ProviderId = 'anthropic' | 'openai' | 'ollama' | 'minimax';
+export type ProviderId = 'anthropic' | 'openai' | 'ollama' | 'minimax' | 'opencode-go' | 'chatgpt';
 
 /** One registered backend plus the models it advertises — what the chat
  *  header renders its provider/model pickers from. */

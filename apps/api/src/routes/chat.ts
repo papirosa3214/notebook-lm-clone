@@ -1,3 +1,4 @@
+import { ProviderIdSchema } from '@notebook/shared';
 import { and, desc, eq, inArray, lt } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
@@ -73,7 +74,7 @@ export const chatRoutes: FastifyPluginAsync = async (app) => {
         return {
           id,
           defaultModel: provider.defaultModel,
-          models: await provider.listModels(),
+          models: await provider.listModels().catch(() => []),
         };
       }),
     ),
@@ -118,7 +119,7 @@ export const chatRoutes: FastifyPluginAsync = async (app) => {
     const nb = db.select().from(notebooks).where(eq(notebooks.id, req.params.id)).get();
     if (!nb) return reply.code(404).send({ error: 'notebook not found' });
 
-    const providerId = (parsed.data.provider ?? nb.defaultProvider) as 'anthropic' | 'openai' | 'ollama';
+    const providerId = ProviderIdSchema.parse(parsed.data.provider ?? nb.defaultProvider);
     const model = parsed.data.model ?? nb.defaultModel;
     const provider = getProvider(providerId);
 
@@ -229,6 +230,7 @@ export const chatRoutes: FastifyPluginAsync = async (app) => {
       for await (const ev of provider.chat({
         providerId,
         model,
+        sessionId: nb.id,
         messages: chatMessages,
         context: citations,
         temperature: 0.2,

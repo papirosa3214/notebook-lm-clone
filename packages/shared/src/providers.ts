@@ -27,6 +27,7 @@ export interface ProviderChatRequest {
   context: CitationChunk[];
   messages: ChatMessage[];
   model: string;
+  sessionId?: string;
   temperature?: number;
   /** max tokens for the answer */
   maxTokens?: number;

@@ -1,3 +1,4 @@
+import { ProviderIdSchema } from '@notebook/shared';
 import { eq } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { nanoid } from 'nanoid';
@@ -80,7 +81,7 @@ export const summaryRoutes: FastifyPluginAsync = async (app) => {
       return;
     }
 
-    const providerId = (parsed.data.provider ?? nb.defaultProvider) as 'anthropic' | 'openai' | 'ollama';
+    const providerId = ProviderIdSchema.parse(parsed.data.provider ?? nb.defaultProvider);
     const model = parsed.data.model ?? nb.defaultModel;
     const provider = getProvider(providerId);
     const topK = parsed.data.topK ?? 12;

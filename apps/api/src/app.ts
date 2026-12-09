@@ -32,14 +32,26 @@ import { youtubeCookieRoutes } from './routes/youtube.js';
  * `pino-pretty` may not be installed in the bundle's runtime path. Pass
  * `logger: true` for verbose mode during debugging.
  */
+import { subscriptionsRoutes } from './routes/subscriptions.js';
+
 export async function buildApp(
   opts: { logger?: FastifyServerOptions['logger'] } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger ?? false,
+    disableRequestLogging: !!config.SUBSCRIPTION_ORIGIN,
   });
 
-  await app.register(cors, { origin: true, credentials: true });
+  if (config.SUBSCRIPTION_ORIGIN) {
+    app.addHook('onRequest', async (req, reply) => {
+      if (req.headers.origin && req.headers.origin !== config.SUBSCRIPTION_ORIGIN) {
+        return reply.code(403).send({ error: 'Forbidden origin' });
+      }
+    });
+  } else {
+    await app.register(cors, { origin: true, credentials: true });
+  }
+  await app.register(subscriptionsRoutes);
   await app.register(sensible);
   await app.register(multipart, {
     limits: { fileSize: 50 * 1024 * 1024 },

@@ -4,11 +4,17 @@ import { AnthropicProvider } from './anthropic.js';
 import { OpenAIProvider } from './openai.js';
 import { MiniMaxProvider } from './minimax.js';
 
+import { OpenCodeGoProvider } from './opencodeGo.js';
+import { ChatGptPlanProvider } from './chatgpt.js';
+import { config } from '../config.js';
+
 const registry: Record<ProviderId, LLMProvider> = {
   ollama: new OllamaProvider(),
   anthropic: new AnthropicProvider(),
   openai: new OpenAIProvider(),
   minimax: new MiniMaxProvider(),
+  'opencode-go': new OpenCodeGoProvider(),
+  chatgpt: new ChatGptPlanProvider(),
 };
 
 export function getProvider(id: ProviderId): LLMProvider {
@@ -18,5 +24,8 @@ export function getProvider(id: ProviderId): LLMProvider {
 }
 
 export function listProviders(): ProviderId[] {
-  return Object.keys(registry) as ProviderId[];
+  return (Object.keys(registry) as ProviderId[]).filter((id) =>
+    id === 'opencode-go' ? !!config.OPENCODE_GO_PI_AUTH_FILE :
+    id === 'chatgpt' ? !!config.CHATGPT_STATE_DIR : true);
+
 }

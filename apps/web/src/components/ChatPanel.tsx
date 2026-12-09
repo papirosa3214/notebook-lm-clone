@@ -41,6 +41,8 @@ const PROVIDER_LABELS: Record<string, string> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   minimax: 'MiniMax',
+  'opencode-go': 'OpenCode Go',
+  chatgpt: 'ChatGPT · подписка',
 };
 
 const providerStorageKey = (notebookId: string) => `chat-provider:${notebookId}`;
@@ -234,7 +236,8 @@ export function ChatPanel({ notebookId, onSaveArtifact, onOpenCitation }: Props)
   function changeProvider(next: string) {
     setProvider(next);
     writeSaved(providerStorageKey(notebookId), next);
-    const def = providerList.find((p) => p.id === next)?.defaultModel;
+    const choice = providerList.find((p) => p.id === next);
+    const def = choice?.models.includes(choice.defaultModel) ? choice.defaultModel : choice?.models[0] ?? choice?.defaultModel;
     if (def) {
       setModel(def);
       writeSaved(modelStorageKey(notebookId), def);
