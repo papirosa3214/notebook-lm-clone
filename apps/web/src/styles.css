@@ -425,3 +425,11 @@
  .notebook-composer .chat-options select { max-width: 95px; font-size: 11px; }
  .notebook-composer textarea { min-height: 36px; max-height: 72px; font-size: 14px; }
 }
+
+@media (max-width: 639px) {
+ .notebook-composer > div > .flex.flex-wrap { flex-wrap: nowrap; padding: 4px 8px; }
+ .chat-settings { min-width: 0; flex: 1; }
+ .chat-settings summary { padding: 8px 0; }
+ .chat-settings[open] .chat-options { max-width: 100%; padding-bottom: 6px; }
+ .notebook-composer > p { display: none; }
+}

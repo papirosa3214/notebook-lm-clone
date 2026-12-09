@@ -673,7 +673,7 @@ export function ChatPanel({ notebookId, onSaveArtifact, onOpenCitation }: Props)
           {/* Bottom Dock Toolbar */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 border-t border-border/40">
             {/* Left toolbar items */}
-            <div className="chat-options flex flex-wrap items-center gap-1.5 text-xs">
+            <details className="chat-settings"><summary className="cursor-pointer text-xs text-muted">Модель и параметры</summary><div className="chat-options flex flex-wrap items-center gap-1.5 text-xs">
               {/* Attach button */}
               <button
                 type="button"
@@ -730,7 +730,7 @@ export function ChatPanel({ notebookId, onSaveArtifact, onOpenCitation }: Props)
                 <span className="mr-1">📊</span>
                 <span>{activeSourcesCount} ист. (~{estimatedTokens.toFixed(0)}k токенов)</span>
               </div>
-            </div>
+            </div></details>
 
             {/* Right send button */}
             <div className="flex items-center gap-1.5 ml-auto">
