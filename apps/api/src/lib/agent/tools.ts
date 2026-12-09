@@ -119,8 +119,8 @@ function readSourceTool(context: ResearcherToolContext): AgentTool {
       if (!chunks.length) return { content: `read_source: в источниках нет ничего по «${query}»`, ok: false };
       const body = chunks
         .map((chunk, index) => {
-          const where = chunk.location ? ` (${chunk.location})` : '';
-          return `[${index + 1}] ${chunk.sourceTitle}${where}\n${clip(chunk.text, 1200)}`;
+          const where = typeof chunk.ordinal === 'number' ? ` (фрагмент ${chunk.ordinal + 1})` : '';
+          return `[${index + 1}] ${chunk.document_keyword}${where}\n${clip(chunk.content, 1200)}`;
         })
         .join('\n\n');
       return { content: body };
@@ -266,15 +266,23 @@ export function checkCitations(markdown: string): {
   const unsupportedNumbers: { no: number; text: string }[] = [];
   let citedLines = 0;
   let countable = 0;
+  let inFence = false;
   lines.forEach((line, index) => {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('```')) return;
-    countable += 1;
+    if (trimmed.startsWith('```')) {
+      inFence = !inFence;
+      return;
+    }
+    if (inFence || !trimmed || trimmed.startsWith('#')) return;
     const hasCitation = /\[\d+\]/.test(trimmed);
-    if (hasCitation) citedLines += 1;
     // Percentages, ratios and numbers with units are the claims that must be sourced.
     const numbers = trimmed.match(/\d+(?:[.,]\d+)?\s*(?:%|процент|п\.п\.|×|x\b)/gi);
-    if (numbers && !hasCitation) unsupportedNumbers.push({ no: index + 1, text: trimmed.slice(0, 160) });
+    // Coverage counts claim lines, not every sentence: a conclusion without a
+    // number cannot be "unsourced", it just has no number to source.
+    if (!hasCitation && !numbers) return;
+    countable += 1;
+    if (hasCitation) citedLines += 1;
+    else unsupportedNumbers.push({ no: index + 1, text: trimmed.slice(0, 160) });
   });
   const coverage = countable ? Math.round((citedLines / countable) * 100) : 100;
   return { unsupportedNumbers, coverage };

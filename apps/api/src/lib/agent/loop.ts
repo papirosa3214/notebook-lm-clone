@@ -106,6 +106,7 @@ export async function* runAgent(input: RunAgentInput): AsyncGenerator<AgentEvent
 
     if (!requested.length) {
       answer = text;
+      messages.push({ role: 'assistant', content: text });
       yield { type: 'step_end', step };
       return { text: answer, calls, messages, steps, truncated };
     }

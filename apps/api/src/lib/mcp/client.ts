@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { ToolDefinition } from '@notebook/shared/providers';
 import { config } from '../../config.js';
-import type { AgentTool, AgentToolResult } from './loop.js';
+import type { AgentTool, AgentToolResult } from '../agent/loop.js';
 
 /**
  * MCP client: turns a connected MCP server into agent tools.
@@ -260,7 +260,7 @@ export async function connectMcpServers(
 export function mcpAgentTools(connection: McpConnection): AgentTool[] {
   return connection.tools.map((tool) => ({
     definition: tool,
-    async run(args): Promise<AgentToolResult> {
+    async run(args: Record<string, unknown>): Promise<AgentToolResult> {
       return connection.call(tool.name, args);
     },
   }));
