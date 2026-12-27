@@ -24,6 +24,8 @@ export interface ChatStreamEvent {
   text?: string;
   /** finished: backend signalled end-of-stream */
   done?: boolean;
+  /** Actual token counters when the provider exposes them (not an estimate). */
+  usage?: {inputTokens:number;outputTokens:number};
   /** one complete tool call the model asked for (arguments already assembled) */
   toolCall?: ToolCall;
 }

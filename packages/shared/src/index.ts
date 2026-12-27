@@ -546,12 +546,12 @@ export type AiEditDelta = z.infer<typeof AiEditDeltaSchema>;
 export const DeepResearchRequestSchema = z.object({
   /** The research question. */
   question: z.string().min(1),
-  /** How many search queries the planner should produce (1-6). */
-  maxQueries: z.number().int().min(1).max(6).default(3),
-  /** How many web results to actually ingest as sources (1-10). */
-  maxSources: z.number().int().min(1).max(10).default(5),
+  /** How many distinct research areas to search (1-8). */
+  maxQueries: z.number().int().min(1).max(8).default(5),
+  /** How many distinct sources to use (1-24). */
+  maxSources: z.number().int().min(1).max(24).default(12),
   /** Search results to look at per query before deduping. */
-  resultsPerQuery: z.number().int().min(1).max(10).default(5),
+  resultsPerQuery: z.number().int().min(1).max(10).default(8),
   provider: ProviderIdSchema.optional(),
   model: z.string().optional(),
 });
@@ -594,6 +594,8 @@ export const DeepResearchDeltaSchema = z.discriminatedUnion('type', [
     artifactId: z.string(),
     sourceCount: z.number().int().min(0),
     citationCount: z.number().int().min(0),
+    modelCalls: z.number().int().nonnegative().optional(),
+    qualityStatus: z.enum(['checked','needs_review','partial']).optional(),
   }),
   z.object({ type: z.literal('error'), message: z.string() }),
 ]);
@@ -617,6 +619,27 @@ export const DeepResearchMetaSchema = z.object({
   sourceCount: z.number().int().min(0),
   citationCount: z.number().int().min(0),
   model: z.string().nullable(),
+  provider: ProviderIdSchema.optional(),
+  retrievalMode: z.enum(['hybrid','lexical']).optional(),
+  modelCalls: z.number().int().nonnegative().optional(),
+  usage: z.object({inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),reportedCalls:z.number().int().nonnegative()}).optional(),
+  qualityStatus: z.enum(['checked', 'needs_review', 'partial']).optional(),
+  facets: z.array(z.object({
+    area: z.string(), query: z.string(), candidates: z.number().int().nonnegative(),searchProvider:z.string().optional(),
+    sourceCount: z.number().int().nonnegative(), evidenceCount: z.number().int().nonnegative(),
+  })).optional(),
+  reusedSources: z.array(z.object({id:z.string(), title:z.string(), url:z.string()})).optional(),
+  sourceDecisions: z.array(z.object({url:z.string(),title:z.string(),queries:z.array(z.string()),
+    status:z.enum(['not_selected','added','reused','rejected']),reason:z.string().optional()})).optional(),
+  plannerFallback: z.boolean().optional(),
+  citations: z.array(CitationChunkSchema.extend({url:z.string().nullable()})).optional(),
+  verification: z.object({
+    ok:z.boolean(), coverage:z.number(), invalidRefs:z.array(z.number()),
+    unsupportedNumbers:z.array(z.object({no:z.number(),text:z.string()})),
+    unsupportedPercentages:z.array(z.object({value:z.string(),text:z.string()})),
+    semanticVerified:z.literal(false),
+  }).optional(),
+  repair: z.object({attempted:z.boolean(),accepted:z.boolean(),before:z.number().int().nonnegative(),after:z.number().int().nonnegative(),error:z.string().optional()}).optional(),
   error: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

@@ -677,8 +677,8 @@ function HubDeepResearchTab({
 }) {
   const qc = useQueryClient();
   const [question, setQuestion] = useState(initialQuestion);
-  const [maxQueries, setMaxQueries] = useState(3);
-  const [maxSources, setMaxSources] = useState(5);
+  const [maxQueries, setMaxQueries] = useState(5);
+  const [maxSources, setMaxSources] = useState(12);
 
   const [running, setRunning] = useState(false);
   const [serverPhase, setServerPhase] = useState<DeepResearchPhase | null>(null);
@@ -783,7 +783,7 @@ function HubDeepResearchTab({
               <input
                 type="range"
                 min={1}
-                max={5}
+                max={8}
                 value={maxQueries}
                 onChange={(e) => setMaxQueries(Number(e.target.value))}
                 className="w-full accent-accent"
@@ -801,7 +801,7 @@ function HubDeepResearchTab({
               <input
                 type="range"
                 min={2}
-                max={10}
+                max={24}
                 value={maxSources}
                 onChange={(e) => setMaxSources(Number(e.target.value))}
                 className="w-full accent-accent"

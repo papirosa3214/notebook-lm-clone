@@ -44,6 +44,8 @@ const schema = z.object({
   // [{"id":"zotero","url":"http://127.0.0.1:8081/mcp"},
   //  {"id":"files","command":"npx","args":["-y","@modelcontextprotocol/server-filesystem","/tmp"]}]
   MCP_SERVERS: z.string().optional(),
+  // Optional absolute path to the owner-configured shared read-only web_search script.
+  RESEARCH_SEARCH_BRIDGE: z.string().optional(),
 
   // ASR (local Whisper). Used by the "YouTube → распознать" flow.
   // Default points at a locally-running whisper-server on the same host.

@@ -83,7 +83,7 @@ function migrate(sqlite: Database.Database) {
 
     CREATE INDEX IF NOT EXISTS idx_artifacts_notebook ON artifacts(notebook_id);
 
-    -- Chunk metadata; one row per inserted vec_chunks rowid.
+    -- Chunk metadata; vec_rowid=-1 means lexical-only (no vector row).
     CREATE TABLE IF NOT EXISTS chunks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       vec_rowid INTEGER NOT NULL,

@@ -100,6 +100,7 @@ export const artifacts = sqliteTable('artifacts', {
 
 export const chunks = sqliteTable('chunks', {
   id: integer('id').primaryKey({ autoIncrement: true }),
+  // -1 = explicitly lexical-only; no vector row.
   vecRowid: integer('vec_rowid').notNull(),
   notebookId: text('notebook_id')
     .notNull()

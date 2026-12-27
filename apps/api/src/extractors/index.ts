@@ -7,16 +7,22 @@
 const PDF_PARSE_TIMEOUT_MS = 30_000;
 
 export async function extractPdf(buffer: Buffer): Promise<string> {
-  // pdf-parse has no built-in timeout; race against a reject timer
-  const pdfParse = (await import('pdf-parse')) as unknown as {
-    default: (b: Buffer) => Promise<{ text: string }>;
-  };
-  const work = pdfParse.default(buffer);
-  const timer = new Promise<never>((_, reject) =>
-    setTimeout(() => reject(new Error('pdf-parse timeout')), PDF_PARSE_TIMEOUT_MS),
-  );
-  const { text } = await Promise.race([work, timer]);
-  return normalizeText(text);
+  // The installed pdf-parse v2 has a named PDFParse class (not v1's default function).
+  const { PDFParse } = await import('pdf-parse');
+  const parser = new PDFParse({data: new Uint8Array(buffer)});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error('pdf-parse timeout')), PDF_PARSE_TIMEOUT_MS);
+    });
+    const parsed = await Promise.race([parser.getText(), timeout]);
+    const text = normalizeText(parsed.text);
+    if (!text) throw new Error('PDF has no extractable text; OCR is required');
+    return text;
+  } finally {
+    if (timer) clearTimeout(timer);
+    await parser.destroy();
+  }
 }
 
 export async function extractDocx(buffer: Buffer): Promise<string> {
