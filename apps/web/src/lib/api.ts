@@ -71,6 +71,7 @@ export const api = {
   // generic GET (used by feature dialogs that fetch their own metadata,
   // e.g. Studio templates).
   get: <T>(path: string) => http<T>(path),
+  post: <T>(path: string, body: unknown) => http<T>(path, { method: 'POST', body: JSON.stringify(body) }),
   // notebooks
   listNotebooks: () => http<{ notebooks: Notebook[] }>('/api/notebooks'),
   createNotebook: (title: string) =>

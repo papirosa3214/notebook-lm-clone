@@ -9,6 +9,7 @@ import { getProvider } from '../providers/index.js';
 import { retrieve, addSourceText, VectorDbError } from '../vectordb/client.js';
 import { fetchUrlToMarkdown } from '../extractors/url.js';
 import { searchResearchWeb } from '../lib/research/searchBridge.js';
+import { checkedCitedSources, freshLibrarySource, libraryCandidates, reuseLibrarySource } from '../lib/research/library.js';
 import { qualifiedRegistry, qualifiedForFacet, isQualifiedUrl, type QualifiedSource } from '../lib/research/qualifiedSources.js';
 import { autoPrepareEmbedding, autoReleaseEmbedding } from '../embedding/lifecycle.js';
 import { parseJsonArray } from '../lib/studio/jsonArray.js';
@@ -142,6 +143,7 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
         const search=async(query:string,n:number,domain?:string)=>{try{
           const r=await searchResearchWeb(query,n,{provider:searchProvider,domain});providers.add(r.provider);if(r.error)f.searchError=r.error;if(r.costUsd!==undefined)f.searchCostUsd=(f.searchCostUsd??0)+r.costUsd;return r.hits;
         }catch{return [];}};
+        add(libraryCandidates(f.query,3).flatMap(s=>s.url?[{url:s.url,title:s.title}]:[]));
         const first=await search(f.query,searchProvider==='exa'?candidatesPerFacet:Math.min(10,resultsPerQuery,candidatesPerFacet));
         add(first);
         if(!f.searchError&&searchProvider!=='exa'&&candidatesPerFacet>resultsPerQuery){
@@ -184,17 +186,22 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
       // Reuse already parsed sources in this notebook. Never re-index the same URL
       // simply because another facet or future research found it again.
       const prior=new Map(db.select().from(sources).where(eq(sources.notebookId,req.params.id)).all()
-        .filter(s=>s.status==='ready' && s.url).map(s=>[researchUrl(s.url!),s]));
+        .filter(s=>s.status==='ready' && s.url && Date.now()-Date.parse(s.createdAt)<=7*86400000).map(s=>[researchUrl(s.url!),s]));
       const attempted=candidates;
       const idsByQuery=new Map(facets.map(f=>[f.query,new Set<string>()]));
       send({type:'phase',phase:'fetching',ratio:0.4,message:'Отбираю и индексирую источники…'});
       const hasVector=getRawSqlite().prepare('SELECT 1 FROM chunks WHERE source_id=? AND vec_rowid>0 LIMIT 1');
-      const needsEmbedding=attempted.some(c=>{
-        const existing=prior.get(c.url);
-        return !existing || Boolean(hasVector.get(existing.id));
-      });
-      if(needsEmbedding) {useDense=await autoPrepareEmbedding();embeddingPrepared=true;}
-      else useDense=false;
+      // Warm the embedding model only for a source we actually select.
+      // Looking at the entire candidate pool caused a needless warmup even
+      // when the chosen source was a cached lexical snapshot.
+      useDense=false;
+      let embeddingAttempted=false;
+      const ensureEmbedding=async()=>{
+        if(embeddingAttempted)return;
+        embeddingAttempted=true;
+        useDense=await autoPrepareEmbedding();
+        embeddingPrepared=true;
+      };
       {
         for(let i=0;i<attempted.length && allSources().length<maxSources;i++){
           const urgent=attempted.findIndex((c,j)=>j>=i && facets.some(f=>c.queries.includes(f.query) && (f.qualified??[]).some(q=>!q.loadedCount&&isQualifiedUrl(c.url,q))));
@@ -203,19 +210,27 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
           const relevant=facets.filter(f=>candidate.queries.includes(f.query));
           if(relevant.length && relevant.every(f=>f.sourceCount>=(f.targetSources??20) && (f.domainCount??0)>=Math.min(3,f.minSources??1) && !(f.qualified??[]).some(q=>q.loadedCount===0&&isQualifiedUrl(candidate.url,q)))) continue;
           const existing=prior.get(candidate.url);
+          const cached=existing?undefined:freshLibrarySource(candidate.url);
           const sourceId=existing?.id ?? nanoid(12);
           const decision=sourceDecisions.find(x=>x.url===candidate.url)!;
           let inserted=false;
           try{
             let used:UsedSource;
             if(existing){
+              if(hasVector.get(existing.id))await ensureEmbedding();
               used={id:existing.id,title:existing.title,url:candidate.url};
+              reused.push(used);
+            }else if(cached){
+              const source=reuseLibrarySource(req.params.id,cached.id,sourceId);
+              if(!source)throw new Error('сохранённый источник больше не доступен');
+              used={id:source.id,title:source.title,url:candidate.url};
               reused.push(used);
             }else{
               const extracted=await fetchUrlToMarkdown(candidate.url);
               if(extracted.markdown.trim().length<150) throw new Error('слишком мало полного текста');
               db.insert(sources).values({id:sourceId,notebookId:req.params.id,kind:'url',title:extracted.title,url:candidate.url,status:'parsing'}).run();
               inserted=true;
+              await ensureEmbedding();
               const input={notebookId:req.params.id,sourceId,kind:'url' as const,title:extracted.title,url:candidate.url,content:extracted.markdown};
               try {await addSourceText(input,undefined,{lexicalOnly:!useDense});}
               catch(err){
@@ -228,7 +243,7 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
               used={id:sourceId,title:extracted.title,url:candidate.url};
               added.push(used);
             }
-            decision.status=existing?'reused':'added';delete decision.reason;
+            decision.status=existing||cached?'reused':'added';delete decision.reason;
             for(const q of candidate.queries) idsByQuery.get(q)?.add(used.id);
             for(const f of facets){
               const ids=idsByQuery.get(f.query)??new Set<string>();f.sourceCount=ids.size;
@@ -236,7 +251,7 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
               f.domainCount=new Set(matching.map(x=>new URL(x.url).hostname.replace(/^www\./,''))).size;
               for(const q of f.qualified??[])q.loadedCount=matching.filter(x=>isQualifiedUrl(x.url,q)).length;
             }
-            send({type:'hit',url:candidate.url,title:used.title,ingested:true,...(existing?{reason:'переиспользован готовый источник'}:{})});
+            send({type:'hit',url:candidate.url,title:used.title,ingested:true,...(existing||cached?{reason:cached?'переиспользован проверенный источник библиотеки':'переиспользован готовый источник'}:{})});
           }catch(err){
             if(inserted) db.delete(sources).where(eq(sources.id,sourceId)).run();
             const reason=err instanceof Error?err.message:String(err);
@@ -375,9 +390,14 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
       const sourceList=citations.map((c,i)=>`- [${i+1}] [${cleanMarkdownLabel(c.sourceTitle)}](${urls().get(c.sourceId)??''}) — ${c.location??'фрагмент'}`).join('\n');
       const searchCost=facets.some(f=>f.searchCostUsd!==undefined)?facets.reduce((total,f)=>total+(f.searchCostUsd??0),0):undefined;
       const appendix=`\n\n${note}\n> Вызовы модели: ${calls}. ${usage.reportedCalls===calls?`Токены: вход ${usage.inputTokens}, выход ${usage.outputTokens}. `:''}${searchCost!==undefined?`Поиск Exa: $${searchCost.toFixed(3)} по полученным квитанциям (не включая иные расходы).`:''}${useDense?'':'\n> Эмбеддинги недоступны: использован полнотекстовый поиск, документы сохранены.'}\n\n \n\n${coverageTable}${checkNotes}\n\n## Источники и фрагменты\n${sourceList}\n`;
-      body=(body.trim()||'# Частичный результат')+appendix;
+      const reportBody=body.trim();
+      body=(reportBody||'# Частичный результат')+appendix;
       send({type:'token',text:body});
       persist('ready',null,qualityStatus);
+      if(qualityStatus==='checked'){
+        try{checkedCitedSources(req.params.id,artifactId,reportBody,citations);}
+        catch(err){req.log.warn({err},'research saved; library source admission failed');}
+      }
       send({type:'done',artifactId,sourceCount:allSources().length,citationCount:citations.length,modelCalls:calls,qualityStatus});
     }catch(err){
       const reason=err instanceof Error?err.message:String(err);

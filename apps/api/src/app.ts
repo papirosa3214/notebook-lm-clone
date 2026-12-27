@@ -7,6 +7,7 @@ import { notebookRoutes } from './routes/notebooks.js';
 import { coverRoutes } from './routes/cover.js';
 import { sourceGroupRoutes } from './routes/sourceGroups.js';
 import { sourceRoutes } from './routes/sources.js';
+import { sourceLibraryRoutes } from './routes/sourceLibrary.js';
 import { chatRoutes } from './routes/chat.js';
 import { artifactRoutes } from './routes/artifacts.js';
 import { searchRoutes } from './routes/search.js';
@@ -65,6 +66,7 @@ export async function buildApp(
   await app.register(coverRoutes);
   await app.register(sourceGroupRoutes);
   await app.register(sourceRoutes);
+  await app.register(sourceLibraryRoutes);
   await app.register(chatRoutes);
   await app.register(artifactRoutes);
   await app.register(searchRoutes);

@@ -65,6 +65,7 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
   let articleCalls = 0;
   let modelCalls = 0;
   let searchCalls = 0;
+  let embeddingCalls = 0;
   const mock = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === 'string'
@@ -110,6 +111,7 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
       return ollamaNdjson('0'); // rerank fallback (shouldn't fire)
     }
     if (url.includes('/api/embeddings')) {
+      embeddingCalls++;
       if(opts.failEmbeddings) return new Response('busy',{status:503});
       const vec = new Array(1024).fill(0.01);
       return new Response(JSON.stringify({ embedding: vec }), {
@@ -124,7 +126,7 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
     globalThis.fetch = realFetch;
     stopMock = null;
   };
-  return { articleCalls: () => articleCalls, modelCalls:()=>modelCalls, searchCalls:()=>searchCalls };
+  return { articleCalls: () => articleCalls, modelCalls:()=>modelCalls, searchCalls:()=>searchCalls,embeddingCalls:()=>embeddingCalls };
 }
 
 beforeAll(async () => {
@@ -158,7 +160,7 @@ afterAll(async () => {
 });
 
 async function runDeepResearch(
-  payload: Record<string, unknown>,
+  payload: Record<string, unknown>, notebookId=NB_ID,
 ): Promise<{ status: number; events: Array<Record<string, unknown>>; close: () => Promise<void> }> {
   const app = await env.getApp();
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -167,7 +169,7 @@ async function runDeepResearch(
     await app.close();
     throw new Error('listen failed');
   }
-  const res = await fetch(`http://127.0.0.1:${addr.port}/api/notebooks/${NB_ID}/deep-research`, {
+  const res = await fetch(`http://127.0.0.1:${addr.port}/api/notebooks/${notebookId}/deep-research`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
     body: JSON.stringify(payload),
@@ -316,6 +318,8 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       expect(meta.repair.accepted).toBe(true);
       expect(meta.repair.after).toBeLessThan(meta.repair.before);
       expect(art.contentMd).not.toContain('99%');
+      const sql=await env.getRawSqlite();
+      expect((sql.prepare('SELECT count(*) n FROM library_sources WHERE reusable_web=1').get() as {n:number}).n).toBeGreaterThan(0);
     }finally{await r.close();}
   });
 
@@ -387,5 +391,23 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       payload: {},
     });
     expect(res.statusCode).toBe(400);
+  });
+
+  it('uses a checked source across notebooks without downloading or embedding it again',async()=>{
+    const db=await env.getDb();
+    const id='nb_shared_research';
+    db.insert(notebooks).values({id,title:'Shared library reuse',defaultProvider:'ollama',defaultModel:'qwen-test'}).run();
+    const mock=installNetworkMock({plannerText:JSON.stringify(['протоколы'])});
+    const r=await runDeepResearch({question:'Протоколы',maxSources:1,minSourcesPerFacet:1},id);
+    try{
+      const done=r.events.find(e=>e.type==='done');
+      expect(done).toBeDefined();
+      expect(mock.articleCalls()).toBe(0);
+      expect(mock.embeddingCalls()).toBe(0);
+      const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
+      const meta=JSON.parse(art.meta!);
+      expect(meta.reusedSources).toHaveLength(1);
+      expect(meta.retrievalMode).toBe('lexical');
+    }finally{await r.close();}
   });
 });

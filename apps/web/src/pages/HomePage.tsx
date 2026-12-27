@@ -111,6 +111,7 @@ export default function HomePage() {
         <p className="mb-4 text-sm text-red-600">{String(create.error)}</p>
       )}
 
+      <Link to="/library" className="btn btn-secondary mb-5">Библиотека источников</Link>
       {/* ---- Notebooks grid ---- */}
       {notebooks.isLoading && (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">

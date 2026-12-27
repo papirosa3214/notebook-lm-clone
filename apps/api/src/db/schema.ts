@@ -73,6 +73,7 @@ export const sources = sqliteTable('sources', {
   // generated abstraction. Nullable: PDFs have no cheap way to raster
   // a first page here, and a page may have no og:image at all.
   coverImage: text('cover_image'),
+  libraryId: text('library_id'),
 });
 
 export const artifacts = sqliteTable('artifacts', {

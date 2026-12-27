@@ -52,3 +52,10 @@ test('HTTP rejects missing credentials and browser origins',{skip:!enabled},asyn
   assert.equal((await fetch(url,{method:'POST'})).status,401);
   assert.equal((await fetch(url,{method:'POST',headers:{origin:'https://invalid.example'}})).status,403);
 });
+
+// The older shared token/stdin workflow must never gain owner-wide tools.
+for(const owner of [false,true])test('stdio scope '+(owner?'owner':'shared'),async()=>{
+ const client=new Client({name:'knowledge-scope-test',version:'0.1.0'});
+ await client.connect(new StdioClientTransport({command:process.execPath,args:[fileURLToPath(new URL('./server.mjs',import.meta.url)),...(owner?['--owner-library']:[])],stderr:'pipe'}));
+ try{const tools=(await client.listTools()).tools;assert.equal(tools.some(t=>t.name==='knowledge_search'),owner);assert.equal(tools.some(t=>t.name==='knowledge_read'),owner);assert.ok(tools.every(t=>t.annotations.readOnlyHint));}finally{await client.close();}
+});
