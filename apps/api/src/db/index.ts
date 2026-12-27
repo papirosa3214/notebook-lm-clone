@@ -240,6 +240,31 @@ function migrate(sqlite: Database.Database) {
   // offered no picture.
   addColumnIfMissing(sqlite, 'sources', 'cover_image', 'TEXT');
 
+  // One persistent, content-addressed library for selected source snapshots.
+  // Notebook rows remain local references and their chunks remain a derived index.
+  // Deleting a notebook never cascades to an admitted source snapshot.
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS library_sources (
+      id TEXT PRIMARY KEY, title TEXT NOT NULL, url TEXT, kind TEXT NOT NULL,
+      captured_at TEXT NOT NULL, admitted_at TEXT NOT NULL,
+      reusable_web INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS library_source_chunks (
+      library_id TEXT NOT NULL REFERENCES library_sources(id) ON DELETE CASCADE,
+      ordinal INTEGER NOT NULL, content TEXT NOT NULL,
+      PRIMARY KEY (library_id, ordinal)
+    );
+    CREATE TABLE IF NOT EXISTS library_source_uses (
+      library_id TEXT NOT NULL REFERENCES library_sources(id) ON DELETE CASCADE,
+      notebook_id TEXT NOT NULL, source_id TEXT NOT NULL, artifact_id TEXT NOT NULL,
+      reason TEXT NOT NULL, created_at TEXT NOT NULL, notebook_title TEXT NOT NULL, artifact_title TEXT,
+      PRIMARY KEY(library_id,notebook_id,source_id,artifact_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_library_sources_url ON library_sources(url,captured_at);
+    CREATE VIRTUAL TABLE IF NOT EXISTS library_sources_fts USING fts5(title, content, content='', tokenize='unicode61');
+  `);
+  addColumnIfMissing(sqlite, 'sources', 'library_id', 'TEXT');
+
   // Thematic grouping of sources. One row per notebook; `signature`
   // encodes the exact source set the grouping was built from, so a
   // changed source list is detected on read instead of by polling.
