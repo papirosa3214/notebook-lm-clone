@@ -100,6 +100,11 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
       // The planner prompt says "исследовательский планировщик";
       // the synthesis prompt says "аналитик NotebookLM".
       if (bodyStr.includes('планировщик')) return ollamaNdjson(plannerText);
+      if (bodyStr.includes('Аналитик отдельной области')) {
+        const prompts=JSON.parse(bodyStr).messages;const match=prompts.at(-1).content.match(/\[(\d+)\]/);
+        return ollamaNdjson('# Анализ\n\nФакт по источнику ['+(match?.[1]??'1')+'].');
+      }
+      if (bodyStr.includes('Фактчекер, отдельный контекст')) return ollamaNdjson(JSON.stringify({issues:[],inconclusive:false}));
       if (bodyStr.includes('аналитик NotebookLM')) return ollamaNdjson(synthesisText);
       if (bodyStr.includes('Исправитель исследовательского')) return ollamaNdjson(opts.repairText??'0');
       return ollamaNdjson('0'); // rerank fallback (shouldn't fire)
@@ -225,9 +230,10 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       const done = r.events.find((e) => e.type === 'done');
       expect(done).toBeDefined();
       expect(done!.sourceCount).toBeGreaterThanOrEqual(2);
-      expect(counters.searchCalls()).toBe(2);
-      expect(counters.modelCalls()).toBe(2);
-      expect(done!.modelCalls).toBe(2);
+      expect(counters.searchCalls()).toBe(4);
+      expect(counters.modelCalls()).toBe(5);
+      expect(done!.modelCalls).toBe(5);
+      expect(done!.qualityStatus).toBe('partial');
       expect(typeof done!.artifactId).toBe('string');
 
       // Artifact persisted with the deep_research template.
@@ -244,7 +250,7 @@ describe('POST /api/notebooks/:id/deep-research', () => {
         status: string;
         sourceCount: number;
         queries: string[];
-        facets: {sourceCount:number;evidenceCount:number}[];
+        facets: {sourceCount:number;evidenceCount:number;analysis:{status:string;text:string}}[];
         citations: {sourceId:string;url:string;text:string}[];
         sourceDecisions:{status:string;queries:string[]}[];
       };
@@ -253,6 +259,7 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       expect(meta.sourceCount).toBeGreaterThanOrEqual(2);
       expect(meta.queries).toEqual(['протокол A2A', 'протокол MCP']);
       expect(meta.facets.every(x=>x.sourceCount>0)).toBe(true);
+      expect(meta.facets.every(x=>x.analysis.status==='ready')).toBe(true);
       expect(meta.citations.every(x=>x.url && x.sourceId && x.text)).toBe(true);
       expect(meta.sourceDecisions.some(x=>x.status==='not_selected')).toBe(true);
       expect(art!.contentMd).toContain('# Отчёт');
@@ -281,12 +288,12 @@ describe('POST /api/notebooks/:id/deep-research', () => {
 
   it('reuses indexed URLs and retains a report with a false citation as needs_review', async()=>{
     const first=installNetworkMock({synthesisText:'# Report\n\nДоля 99% [999].'});
-    const r=await runDeepResearch({question:'reuse',maxSources:1});
+    const r=await runDeepResearch({question:'reuse',maxSources:1,minSourcesPerFacet:1});
     try{
       const done=r.events.find(e=>e.type==='done');
       expect(done?.qualityStatus).toBe('needs_review');
       expect(first.articleCalls()).toBe(0);
-      expect(first.modelCalls()).toBe(3);
+      expect(first.modelCalls()).toBe(6);
       const db=await env.getDb();
       const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
       const meta=JSON.parse(art.meta!);
@@ -298,11 +305,11 @@ describe('POST /api/notebooks/:id/deep-research', () => {
 
   it('repairs a flagged local draft once and stores only an improved report',async()=>{
     const mock=installNetworkMock({synthesisText:'# Доклад\n\nДоля 99% [999].',repairText:'# Доклад\n\nДоступные сведения [1].'});
-    const r=await runDeepResearch({question:'repair',maxSources:2});
+    const r=await runDeepResearch({question:'repair',maxSources:2,minSourcesPerFacet:1});
     try{
       const done=r.events.find(e=>e.type==='done');
       expect(done?.qualityStatus).toBe('checked');
-      expect(mock.modelCalls()).toBe(3);
+      expect(mock.modelCalls()).toBe(6);
       const db=await env.getDb();
       const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
       const meta=JSON.parse(art.meta!);
@@ -318,7 +325,7 @@ describe('POST /api/notebooks/:id/deep-research', () => {
     try{
       const done=r.events.find(e=>e.type==='done');
       expect(done).toBeDefined();
-      expect(mock.modelCalls()).toBe(2);
+      expect(mock.modelCalls()).toBe(5);
       const db=await env.getDb();
       const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
       const meta=JSON.parse(art.meta!);
@@ -327,6 +334,23 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       expect(art.contentMd).toContain('полнотекстовый поиск');
       const sql=await env.getRawSqlite();
       expect((sql.prepare('SELECT COUNT(*) AS n FROM chunks WHERE vec_rowid=-1').get() as {n:number}).n).toBeGreaterThan(0);
+    }finally{await r.close();}
+  });
+
+  it('records an unavailable required authority instead of claiming a complete report',async()=>{
+    const mock=installNetworkMock({plannerText:JSON.stringify([{area:'Кредитование в России',query:'кредиты Банк России'}])});
+    const r=await runDeepResearch({question:'Рынок банков России',maxSources:2,minSourcesPerFacet:1});
+    try{
+      const done=r.events.find(e=>e.type==='done');
+      expect(done?.qualityStatus).toBe('partial');
+      expect(mock.searchCalls()).toBe(3);
+      const db=await env.getDb();
+      const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
+      const meta=JSON.parse(art.meta!);
+      const official=meta.facets[0].qualified.find((q:{id:string})=>q.id==='cbr');
+      expect(official.attempted).toBe(true);
+      expect(official.loadedCount).toBe(0);
+      expect(art.contentMd).toContain('Банк России');
     }finally{await r.close();}
   });
 

@@ -56,7 +56,7 @@ describe('AddSourcesHubDialog', () => {
     renderDialog();
     fireEvent.click(screen.getByTestId('hub-tab-deep'));
     expect(screen.getByPlaceholderText(/Сформулируйте задачу/i)).toBeInTheDocument();
-    expect(screen.getByText(/Поисковых запросов/i)).toBeInTheDocument();
+    expect(screen.getByText(/Областей исследования/i)).toBeInTheDocument();
     expect(screen.getByText(/Лимит источников/i)).toBeInTheDocument();
   });
 

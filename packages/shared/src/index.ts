@@ -548,10 +548,13 @@ export const DeepResearchRequestSchema = z.object({
   question: z.string().min(1),
   /** How many distinct research areas to search (1-8). */
   maxQueries: z.number().int().min(1).max(8).default(5),
-  /** How many distinct sources to use (1-24). */
-  maxSources: z.number().int().min(1).max(24).default(12),
+  /** How many distinct sources to use (1-100). */
+  maxSources: z.number().int().min(1).max(100).default(25),
+  minSourcesPerFacet: z.number().int().min(1).max(20).default(5),
+  candidatesPerFacet: z.number().int().min(1).max(20).default(20),
+  searchProvider: z.enum(['shared','exa']).default('shared'),
   /** Search results to look at per query before deduping. */
-  resultsPerQuery: z.number().int().min(1).max(10).default(8),
+  resultsPerQuery: z.number().int().min(1).max(10).default(10),
   provider: ProviderIdSchema.optional(),
   model: z.string().optional(),
 });
@@ -622,11 +625,18 @@ export const DeepResearchMetaSchema = z.object({
   provider: ProviderIdSchema.optional(),
   retrievalMode: z.enum(['hybrid','lexical']).optional(),
   modelCalls: z.number().int().nonnegative().optional(),
+  searchCostUsd:z.number().nonnegative().optional(),
   usage: z.object({inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),reportedCalls:z.number().int().nonnegative()}).optional(),
   qualityStatus: z.enum(['checked', 'needs_review', 'partial']).optional(),
   facets: z.array(z.object({
-    area: z.string(), query: z.string(), candidates: z.number().int().nonnegative(),searchProvider:z.string().optional(),
+    area: z.string(), query: z.string(), candidates: z.number().int().nonnegative(),searchProvider:z.string().optional(),searchError:z.string().optional(),searchCostUsd:z.number().nonnegative().optional(),
     sourceCount: z.number().int().nonnegative(), evidenceCount: z.number().int().nonnegative(),
+    alternate:z.string().optional(), minSources:z.number().int().nonnegative().optional(), targetSources:z.number().int().nonnegative().optional(),
+    domainCount:z.number().int().nonnegative().optional(),
+    qualified:z.array(z.object({id:z.string(),name:z.string(),domain:z.string(),purpose:z.string(),
+      attempted:z.boolean(),candidateCount:z.number().int().nonnegative(),loadedCount:z.number().int().nonnegative(),
+      evidenceCount:z.number().int().nonnegative()})).optional(),
+    analysis:z.object({status:z.enum(['ready','needs_review','insufficient','failed']),text:z.string(),citationCount:z.number().int().nonnegative(),error:z.string().optional()}).optional(),
   })).optional(),
   reusedSources: z.array(z.object({id:z.string(), title:z.string(), url:z.string()})).optional(),
   sourceDecisions: z.array(z.object({url:z.string(),title:z.string(),queries:z.array(z.string()),
@@ -640,6 +650,7 @@ export const DeepResearchMetaSchema = z.object({
     semanticVerified:z.literal(false),
   }).optional(),
   repair: z.object({attempted:z.boolean(),accepted:z.boolean(),before:z.number().int().nonnegative(),after:z.number().int().nonnegative(),error:z.string().optional()}).optional(),
+  factCheck:z.object({status:z.enum(['no_issues_found','issues_found','inconclusive','unavailable']),issues:z.array(z.string()),error:z.string().optional()}).optional(),
   error: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

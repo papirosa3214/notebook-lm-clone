@@ -678,7 +678,9 @@ function HubDeepResearchTab({
   const qc = useQueryClient();
   const [question, setQuestion] = useState(initialQuestion);
   const [maxQueries, setMaxQueries] = useState(5);
-  const [maxSources, setMaxSources] = useState(12);
+  const [maxSources, setMaxSources] = useState(25);
+  const [minSourcesPerFacet,setMinSourcesPerFacet]=useState(5);
+  const [searchProvider,setSearchProvider]=useState<'shared'|'exa'>('shared');
 
   const [running, setRunning] = useState(false);
   const [serverPhase, setServerPhase] = useState<DeepResearchPhase | null>(null);
@@ -711,7 +713,7 @@ function HubDeepResearchTab({
     let acc = '';
     const handle = api.deepResearchStream(
       notebookId,
-      { question: question.trim(), maxQueries, maxSources },
+      { question: question.trim(), maxQueries, maxSources, minSourcesPerFacet, searchProvider },
       (delta: DeepResearchDelta) => {
         switch (delta.type) {
           case 'phase':
@@ -773,11 +775,28 @@ function HubDeepResearchTab({
             />
           </div>
 
+          <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs">Минимум источников на область
+              <select className="input w-full mt-1" value={minSourcesPerFacet} onChange={(e)=>{
+                const n=Number(e.target.value);setMinSourcesPerFacet(n);
+                setMaxSources(v=>Math.max(v,Math.min(100,n*maxQueries)));
+              }}>
+                {[3,5,8,10,15,20].map(n=><option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            <label className="text-xs">Поиск
+              <select className="input w-full mt-1" value={searchProvider} onChange={e=>setSearchProvider(e.target.value==='exa'?'exa':'shared')}>
+                <option value="shared">Tavily / Brave</option>
+                <option value="exa">Exa Lite (кредиты)</option>
+              </select>
+            </label>
+          </div>
+          <p className="text-xs text-muted">До 20 кандидатов на область. Квалифицированные источники проверяются отдельно; отсутствие доказательств отмечается в отчёте.</p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 rounded-2xl border p-4 bg-surface-tint/30"
                style={{ borderColor: 'rgb(var(--nb-border))' }}>
             <div>
               <div className="flex justify-between text-xs mb-1">
-                <span className="font-medium text-ink">Поисковых запросов</span>
+                <span className="font-medium text-ink">Областей исследования</span>
                 <span className="font-semibold text-accent">{maxQueries}</span>
               </div>
               <input
@@ -801,7 +820,7 @@ function HubDeepResearchTab({
               <input
                 type="range"
                 min={2}
-                max={24}
+                max={100}
                 value={maxSources}
                 onChange={(e) => setMaxSources(Number(e.target.value))}
                 className="w-full accent-accent"

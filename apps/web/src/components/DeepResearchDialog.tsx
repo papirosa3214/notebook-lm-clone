@@ -43,7 +43,9 @@ export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
   const qc = useQueryClient();
   const [question, setQuestion] = useState('');
   const [maxQueries, setMaxQueries] = useState(5);
-  const [maxSources, setMaxSources] = useState(12);
+  const [maxSources, setMaxSources] = useState(25);
+  const [minSourcesPerFacet,setMinSourcesPerFacet]=useState(5);
+  const [searchProvider,setSearchProvider]=useState<'shared'|'exa'>('shared');
   const [phase, setPhase] = useState<UiPhase>('idle');
   const [serverPhase, setServerPhase] = useState<DeepResearchPhase | null>(null);
   const [ratio, setRatio] = useState(0);
@@ -75,7 +77,7 @@ export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
     let acc = '';
     const handle = api.deepResearchStream(
       notebookId,
-      { question: question.trim(), maxQueries, maxSources },
+      { question: question.trim(), maxQueries, maxSources, minSourcesPerFacet, searchProvider },
       (delta: DeepResearchDelta) => {
         switch (delta.type) {
           case 'phase':
@@ -188,7 +190,7 @@ export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
             <div className="grid grid-cols-2 gap-4">
               <div>
                 <label className="section-label mb-1.5 block">
-                  Поисковых запросов: {maxQueries}
+                  Областей исследования: {maxQueries}
                 </label>
                 <input
                   type="range"
@@ -207,7 +209,7 @@ export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
                 <input
                   type="range"
                   min={1}
-                  max={24}
+                  max={100}
                   value={maxSources}
                   onChange={(e) => setMaxSources(Number(e.target.value))}
                   className="w-full"
@@ -215,6 +217,23 @@ export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
                 />
               </div>
             </div>
+            <div className="grid grid-cols-2 gap-3">
+            <label className="text-xs">Минимум источников на область
+              <select className="input w-full mt-1" value={minSourcesPerFacet} onChange={(e)=>{
+                const n=Number(e.target.value);setMinSourcesPerFacet(n);
+                setMaxSources(v=>Math.max(v,Math.min(100,n*maxQueries)));
+              }}>
+                {[3,5,8,10,15,20].map(n=><option key={n} value={n}>{n}</option>)}
+              </select>
+            </label>
+            <label className="text-xs">Поиск
+              <select className="input w-full mt-1" value={searchProvider} onChange={e=>setSearchProvider(e.target.value==='exa'?'exa':'shared')}>
+                <option value="shared">Tavily / Brave</option>
+                <option value="exa">Exa Lite (кредиты)</option>
+              </select>
+            </label>
+          </div>
+          <p className="text-xs text-muted">До 20 кандидатов на область. Квалифицированные источники проверяются отдельно; отсутствие доказательств отмечается в отчёте.</p>
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={onClose} className="btn btn-secondary">
                 Отмена

@@ -93,6 +93,7 @@ export class OllamaProvider implements LLMProvider {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body,
+      signal: req.signal,
     });
     if (!res.ok || !res.body) {
       throw new Error(`ollama http ${res.status}: ${await res.text()}`);
