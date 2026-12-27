@@ -1,8 +1,17 @@
 import {describe,it,expect} from 'vitest';
+import {qualifiedForFacet,isQualifiedUrl,DEFAULT_QUALIFIED_SOURCES} from '../lib/research/qualifiedSources.js';
 import {balancedCandidates,balancedEvidence,verifyResearchDraft,normalizeResearchCitations} from '../lib/research/quality.js';
 const hit=(url:string)=>({url,title:url});
 const c=(id:string,sourceId:string,text:string)=>({id,sourceId,sourceTitle:sourceId,sourceKind:'url' as const,text,score:1});
 describe('Research quality',()=>{
+  it('requires relevant authorities rather than treating every domain as universally authoritative',()=>{
+    const cbr=DEFAULT_QUALIFIED_SOURCES.find(x=>x.id==='cbr')!;
+    expect(qualifiedForFacet('Рынок банков России','кредитование','ипотека',DEFAULT_QUALIFIED_SOURCES).map(x=>x.id)).toContain('cbr');
+    expect(qualifiedForFacet('Рынок банков России','факторинг','факторинговые данные',DEFAULT_QUALIFIED_SOURCES).map(x=>x.id)).toContain('afc');
+    expect(qualifiedForFacet('Как устроены open source проекты','лицензирование','github',DEFAULT_QUALIFIED_SOURCES)).toHaveLength(0);
+    expect(isQualifiedUrl('https://www.cbr.ru/statistics',cbr)).toBe(true);
+    expect(isQualifiedUrl('https://cbr.ru.evil.example/report',cbr)).toBe(false);
+  });
   it('selects across areas and deduplicates tracking URLs without losing areas',()=>{
     const r=balancedCandidates([
       {query:'loans',hits:[hit('https://bank.test/report?utm_source=a'),hit('https://bank.test/two')]},

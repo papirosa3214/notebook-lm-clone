@@ -46,6 +46,9 @@ const schema = z.object({
   MCP_SERVERS: z.string().optional(),
   // Optional absolute path to the owner-configured shared read-only web_search script.
   RESEARCH_SEARCH_BRIDGE: z.string().optional(),
+  RESEARCH_SOURCE_REGISTRY: z.string().optional(),
+  RESEARCH_SEARCH_VAULT_GET: z.string().optional(),
+  RESEARCH_PDF_FALLBACK_PYTHON: z.string().optional(),
 
   // ASR (local Whisper). Used by the "YouTube → распознать" flow.
   // Default points at a locally-running whisper-server on the same host.

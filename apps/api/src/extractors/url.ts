@@ -6,7 +6,7 @@
  * chunk that doesn't fit a useful retrieval unit.
  */
 
-import { extractPdf } from './index.js';
+import { extractResearchPdf } from './index.js';
 
 export class FetchError extends Error {
   constructor(public status: number, message: string) {
@@ -50,7 +50,7 @@ export async function fetchUrlToMarkdown(
     } finally { reader.releaseLock(); }
     const bytes = Buffer.concat(parts);
     if (bytes.subarray(0,5).toString() !== '%PDF-') throw new Error('URL did not return a PDF document');
-    const markdown = await extractPdf(bytes);
+    const markdown = await extractResearchPdf(bytes);
     return {markdown, title: decodeURIComponent(new URL(res.url || url).pathname.split('/').pop() || 'PDF'), coverImage:null};
   }
   const raw = await res.text();

@@ -1,5 +1,9 @@
 import {afterEach,expect,it,vi} from 'vitest';
-import {extractPdf} from '../extractors/index.js';
+import {extractPdf,extractResearchPdf} from '../extractors/index.js';
+import {config} from '../config.js';
+import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import {fetchUrlToMarkdown} from '../extractors/url.js';
 
 function document(): Buffer {
@@ -30,4 +34,16 @@ it('URL research ingests the PDF text rather than binary HTML',async()=>{
 it('rejects a fake PDF rather than indexing a gateway error',async()=>{
   vi.stubGlobal('fetch',vi.fn(async()=>new Response('<html>Blocked</html>',{headers:{'Content-Type':'application/pdf'}})));
   await expect(fetchUrlToMarkdown('https://example.org/report.pdf')).rejects.toThrow('did not return a PDF');
+});
+
+it('uses the bounded configured fallback only if the fast PDF parser fails',async()=>{
+  const dir=mkdtempSync(join(tmpdir(),'mock-docling-'));
+  const mock=join(dir,'python');
+  const old=config.RESEARCH_PDF_FALLBACK_PYTHON;
+  try{
+    writeFileSync(mock,'#!/bin/sh\nprintf "%s\\n" "'+'Recovered table and source data. '.repeat(10)+'"\n',{mode:0o700});
+    config.RESEARCH_PDF_FALLBACK_PYTHON=mock;
+    const text=await extractResearchPdf(Buffer.from('invalid PDF'));
+    expect(text).toContain('Recovered table and source data');
+  }finally{config.RESEARCH_PDF_FALLBACK_PYTHON=old;rmSync(dir,{recursive:true,force:true});}
 });

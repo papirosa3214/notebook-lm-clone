@@ -4,6 +4,13 @@
  * works best on flat text, so we keep it simple here.
  */
 
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { mkdtemp,writeFile,rm } from 'node:fs/promises';
+import { isAbsolute,join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { config } from '../config.js';
+
 const PDF_PARSE_TIMEOUT_MS = 30_000;
 
 export async function extractPdf(buffer: Buffer): Promise<string> {
@@ -23,6 +30,29 @@ export async function extractPdf(buffer: Buffer): Promise<string> {
     if (timer) clearTimeout(timer);
     await parser.destroy();
   }
+}
+
+/** Research-only parser routing: fast PDF text extraction first; a bounded
+ * local Docling fallback uses the owner's existing offline models only if
+ * the ordinary parser has no usable text. No extra storage or LLM calls. */
+export async function extractResearchPdf(buffer:Buffer):Promise<string>{
+  let first='';
+  try{first=await extractPdf(buffer);if(first.length>=150)return first;}catch{/* try configured fallback */}
+  const python=config.RESEARCH_PDF_FALLBACK_PYTHON;
+  if(!python || !isAbsolute(python)){if(first.trim())return first;throw new Error('PDF has no usable text; OCR/structured extraction required');}
+  const dir=await mkdtemp(join(tmpdir(),'notebook-pdf-'));
+  try{
+    const pdf=join(dir,'source.pdf');await writeFile(pdf,buffer);
+    const script='import sys\nfrom docling.document_converter import DocumentConverter\nresult=DocumentConverter().convert(sys.argv[1])\nprint(result.document.export_to_markdown())';
+    const result=await promisify(execFile)(python,['-c',script,pdf],{
+      timeout:120000,maxBuffer:8*1024*1024,
+      env:{...process.env,HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',OMP_NUM_THREADS:'2',TOKENIZERS_PARALLELISM:'false'},
+    });
+    const text=normalizeText(result.stdout);
+    if(text.length<150)throw new Error('no useful text');
+    return text;
+  }catch{throw new Error('PDF not extracted: text parser and bounded offline Docling fallback failed');}
+  finally{await rm(dir,{recursive:true,force:true});}
 }
 
 export async function extractDocx(buffer: Buffer): Promise<string> {

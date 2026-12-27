@@ -414,6 +414,8 @@ export const api = {
       maxQueries?: number;
       maxSources?: number;
       resultsPerQuery?: number;
+      searchProvider?: 'shared' | 'exa';
+      minSourcesPerFacet?: number;
       provider?: ProviderId;
       model?: string;
     },
@@ -595,6 +597,8 @@ function openDeepResearchStream(
     maxQueries?: number;
     maxSources?: number;
     resultsPerQuery?: number;
+    searchProvider?: 'shared' | 'exa';
+    minSourcesPerFacet?: number;
     provider?: ProviderId;
     model?: string;
   },

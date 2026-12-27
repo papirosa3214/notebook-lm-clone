@@ -33,13 +33,52 @@ function sharedSearch(script:string,query:string,max:number):Promise<{hits:WebSe
   });
 }
 
-export async function searchResearchWeb(query:string,max:number):Promise<{hits:WebSearchResult[];provider:string}>{
+export interface ResearchSearchOptions {provider?:'shared'|'exa';domain?:string}
+export interface ResearchSearchResult {hits:WebSearchResult[];provider:string;costUsd?:number;error?:string}
+async function exaKey():Promise<string>{
+  const path=config.RESEARCH_SEARCH_VAULT_GET;
+  if(!path || !isAbsolute(path))throw new Error('Exa key broker is not configured');
+  return new Promise((resolve,reject)=>{
+    execFile('python3',[path,'--raw','EXA_API_KEY'],{timeout:10000,maxBuffer:16384},(err,stdout)=>{
+      const key=stdout.trim();
+      if(err || !key){reject(new Error('Exa key unavailable in the configured broker'));return;}
+      resolve(key);
+    });
+  });
+}
+async function exaSearch(query:string,max:number,domain?:string):Promise<ResearchSearchResult>{
+  try{
+    const key=await exaKey();
+    const response=await fetch('https://api.exa.ai/search',{
+      method:'POST',headers:{'Content-Type':'application/json','x-api-key':key},
+      body:JSON.stringify({query,type:'lite',numResults:Math.min(20,max),...(domain?{includeDomains:[domain]}:{})}),
+      signal:AbortSignal.timeout(25000),
+    });
+    if(!response.ok)return {hits:[],provider:'exa',error:`Exa HTTP ${response.status}`};
+    const parsed=await response.json() as {results?:Array<{title?:unknown;url?:unknown;highlights?:unknown}>;costDollars?:{total?:unknown}};
+    const hits:WebSearchResult[]=[];
+    for(const x of parsed.results??[]){
+      const url=typeof x.url==='string'?researchUrl(x.url):null;
+      if(url&&typeof x.title==='string'&&x.title.trim()){
+        const title=x.title.slice(0,300);
+        const snippet=Array.isArray(x.highlights)?x.highlights.filter(v=>typeof v==='string').join(' ').slice(0,400):'';
+        hits.push({url,title,snippet});
+      }
+    }
+    const cost=parsed.costDollars?.total;
+    return {hits:hits.slice(0,max),provider:'exa',...(typeof cost==='number'&&Number.isFinite(cost)&&cost>=0?{costUsd:cost}:{})};
+  }catch{return {hits:[],provider:'exa',error:'Exa search unavailable or key not configured'};}
+}
+export async function searchResearchWeb(query:string,max:number,options:ResearchSearchOptions={}):Promise<ResearchSearchResult>{
+  // Explicit choice, never silently charge a second search provider.
+  if(options.provider==='exa')return exaSearch(query,max,options.domain);
   const path=config.RESEARCH_SEARCH_BRIDGE;
+  const text=options.domain?`site:${options.domain} ${query}`:query;
   if(path){
     try{
-      const result=await sharedSearch(path,query,max);
+      const result=await sharedSearch(path,text,Math.min(10,max));
       if(result.hits.length)return result;
     }catch{/* no retry against a quota-limited provider */}
   }
-  return {hits:await searchWeb(query,max),provider:'keyless'};
+  return {hits:await searchWeb(text,Math.min(10,max)),provider:'keyless'};
 }

@@ -39,6 +39,8 @@ export interface ProviderChatRequest {
   temperature?: number;
   /** max tokens for the answer */
   maxTokens?: number;
+  /** Optional per-call transport deadline (not a research-wide limit). */
+  signal?: AbortSignal;
   /** id of the provider, useful for log lines */
   providerId: ProviderId;
   /** tools the model may call this turn; providers without support ignore it */
