@@ -6,6 +6,8 @@
  * chunk that doesn't fit a useful retrieval unit.
  */
 
+import { extractPdf } from './index.js';
+
 export class FetchError extends Error {
   constructor(public status: number, message: string) {
     super(`Fetch ${status}: ${message}`);
@@ -19,12 +21,37 @@ export async function fetchUrlToMarkdown(
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (compatible; NotebookBot/0.1)',
-      Accept: 'text/html,application/xhtml+xml',
+      Accept: 'text/html,application/xhtml+xml,application/pdf',
     },
     redirect: 'follow',
+    signal: AbortSignal.timeout(45_000),
   });
   if (!res.ok) {
     throw new FetchError(res.status, `fetch ${url} failed: ${res.statusText}`);
+  }
+  const mime = res.headers.get('content-type')?.toLowerCase() ?? '';
+  // Research sources include central bank reports and papers as PDF URLs.
+  // Never run an HTML parser over the binary PDF payload.
+  if (mime.includes('application/pdf') || /\.pdf(?:$|[?#])/i.test(res.url || url)) {
+    const maxBytes = 32 * 1024 * 1024;
+    if (Number(res.headers.get('content-length') ?? 0) > maxBytes) throw new Error('PDF exceeds 32 MiB');
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error('Empty PDF response');
+    const parts: Uint8Array[] = [];
+    let size = 0;
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        if (size > maxBytes) { await reader.cancel(); throw new Error('PDF exceeds 32 MiB'); }
+        parts.push(value);
+      }
+    } finally { reader.releaseLock(); }
+    const bytes = Buffer.concat(parts);
+    if (bytes.subarray(0,5).toString() !== '%PDF-') throw new Error('URL did not return a PDF document');
+    const markdown = await extractPdf(bytes);
+    return {markdown, title: decodeURIComponent(new URL(res.url || url).pathname.split('/').pop() || 'PDF'), coverImage:null};
   }
   const raw = await res.text();
   const title = extractTitle(raw) ?? new URL(url).hostname;

@@ -11,6 +11,22 @@ function safeJson(value: string): Record<string, unknown> {
   }
 }
 
+/** Match the already loaded Qwen context instead of asking the scheduler to
+ * unload/reload it with another context. The shared GPU also serves other apps.
+ * /api/ps is a read-only metadata request, not another model call. */
+async function residentContext(model: string): Promise<number | undefined> {
+  if(!/^qwen3\.5:9b(?::latest)?$/.test(model)) return undefined;
+  try {
+    const response=await fetch(`${config.OLLAMA_BASE_URL}/api/ps`,{signal:AbortSignal.timeout(1500)});
+    if(!response.ok) return undefined;
+    const body=await response.json() as {models?:Array<{name?:string;model?:string;context_length?:number}>};
+    const normalize=(v:string|undefined)=>v?.replace(/:latest$/,'');
+    const active=body.models?.find(x=>normalize(x.name??x.model)===normalize(model));
+    const n=active?.context_length;
+    return typeof n==='number' && Number.isSafeInteger(n) && n>=1024?n:undefined;
+  }catch{return undefined;}
+}
+
 export class OllamaProvider implements LLMProvider {
   readonly id = 'ollama' as const;
   readonly defaultModel = 'qwen3.6-27b-iq4-16k:latest';
@@ -38,6 +54,7 @@ export class OllamaProvider implements LLMProvider {
         : m.role === 'tool'
           ? { role: 'tool', content: m.content, tool_name: m.toolName ?? '' }
           : { role: m.role, content: m.content });
+    const contextLength=await residentContext(req.model);
     const body = JSON.stringify({
       model: req.model,
       messages,
@@ -69,7 +86,7 @@ export class OllamaProvider implements LLMProvider {
         // 12.98 GB and bge-m3-embed is 0.88 GB — together ~14.7 GB, fits
         // comfortably in 16 GB with headroom. 16k is plenty for retrieval-
         // augmented chat + summary in this app.
-        num_ctx: 16384,
+        num_ctx: contextLength ?? 16384,
       },
     });
     const res = await fetch(`${config.OLLAMA_BASE_URL}/api/chat`, {
@@ -112,7 +129,10 @@ export class OllamaProvider implements LLMProvider {
             }
           }
           if (obj.done) {
-            yield { done: true };
+            const usage = Number.isSafeInteger(obj.prompt_eval_count) && Number.isSafeInteger(obj.eval_count)
+              && obj.prompt_eval_count >= 0 && obj.eval_count >= 0
+              ? {inputTokens:obj.prompt_eval_count, outputTokens:obj.eval_count} : undefined;
+            yield { done: true, usage };
             return;
           }
         } catch {

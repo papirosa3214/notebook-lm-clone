@@ -215,6 +215,7 @@ export interface AddSourceInput {
 export async function addSourceText(
   input: AddSourceInput,
   onBatch?: (done: number, total: number) => void,
+  options: {lexicalOnly?:boolean} = {},
 ): Promise<number> {
   const sqlite = getRawSqlite();
   const parts = chunkText(input.content);
@@ -238,6 +239,20 @@ export async function addSourceText(
     `INSERT INTO chunks_fts (rowid, title, content) VALUES (?, ?, ?)`,
   );
 
+  // The existing chunks/FTS tables also support full-text-only research.
+  // -1 explicitly means no vector (SQLite's automatic vector rowids are positive);
+  // the dense JOIN excludes it. Never fabricate a vector to mark a source ready.
+  if(options.lexicalOnly){
+    sqlite.transaction(()=>{
+      for(let i=0;i<parts.length;i++){
+        const part=parts[i]!;
+        const row=insertMeta.run(-1,input.notebookId,input.sourceId,input.kind,input.title,input.url,part,i);
+        insertFts.run(row.lastInsertRowid,input.title,part);
+      }
+    })();
+    onBatch?.(parts.length,parts.length);
+    return parts.length;
+  }
   const inserted: number[] = [];
 
   try {
@@ -293,7 +308,8 @@ export function removeSource(sourceId: string): void {
     .all(sourceId) as Array<{ vec_rowid: number }>;
   if (rows.length === 0) return;
   sqlite.prepare(`DELETE FROM chunks WHERE source_id = ?`).run(sourceId);
-  const ids = rows.map((r) => r.vec_rowid);
+  const ids = rows.map((r) => r.vec_rowid).filter(id=>id>0);
+  if(!ids.length) return;
   const placeholders = ids.map(() => '?').join(',');
   sqlite.prepare(`DELETE FROM vec_chunks WHERE rowid IN (${placeholders})`).run(...ids);
 }
@@ -336,9 +352,10 @@ export async function retrieve(
   question: string,
   topK = 6,
   sourceIds?: string[],
+  dense = true,
 ): Promise<RetrievalChunk[]> {
   const named = comparisonSources(notebookId, question, topK, sourceIds);
-  const hits = await retrieveRaw(notebookId, question, named.length ? Math.max(topK, 16) : topK, false, sourceIds);
+  const hits = await retrieveRaw(notebookId, question, named.length ? Math.max(topK, 16) : topK, false, sourceIds, dense);
   return selectCoverage(withNamedCandidates(notebookId, question, hits, named), named, topK);
 }
 
@@ -410,6 +427,7 @@ async function retrieveRaw(
   topK: number,
   _useFts: boolean,
   sourceIds?: string[],
+  dense = true,
 ): Promise<RetrievalChunk[]> {
   // Source-scope filter. When sourceIds is non-empty we restrict BOTH
   // the KNN and the BM25 query to chunks belonging to those sources.
@@ -425,7 +443,7 @@ async function retrieveRaw(
   // questions. Cache key includes notebookId + normalized question + topK +
   // sorted sourceIds so asking the same thing twice in the same source
   // scope is free; asking across a different scope misses.
-  const cached = retrievalCache.get({ notebookId, question, topK, sourceIds });
+  const cached = dense ? retrievalCache.get({ notebookId, question, topK, sourceIds }) : undefined;
   if (cached) return cached as RetrievalChunk[];
 
   const sqlite = getRawSqlite();
@@ -440,7 +458,7 @@ async function retrieveRaw(
     distance: number;
   };
   let rows: DenseRow[] = [];
-  try {
+  if(dense) try {
     const vec = await embed(question);
     // KNN: sqlite-vec returns distance in [0..2] for cosine (0 = identical).
     rows = sqlite
@@ -576,7 +594,7 @@ async function retrieveRaw(
 
   // Cache the result for repeat questions. Empty result is cached too — an
   // empty notebook shouldn't hammer Ollama every retry.
-  retrievalCache.set({ notebookId, question, topK, sourceIds }, result);
+  if(dense) retrievalCache.set({ notebookId, question, topK, sourceIds }, result);
 
   return result;
 }

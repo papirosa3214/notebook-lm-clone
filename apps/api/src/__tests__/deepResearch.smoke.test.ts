@@ -59,10 +59,12 @@ let originalRerank: 'llm' | 'http' | 'noop' = 'llm';
 let realFetch: typeof fetch;
 let stopMock: (() => void) | null = null;
 
-function installNetworkMock(opts: { plannerText?: string; synthesisText?: string; failAllArticles?: boolean } = {}) {
+function installNetworkMock(opts: { plannerText?: string; synthesisText?: string; failAllArticles?: boolean; differentFacets?: boolean; failEmbeddings?: boolean; repairText?: string } = {}) {
   const plannerText = opts.plannerText ?? JSON.stringify(['протокол A2A', 'протокол MCP']);
   const synthesisText = opts.synthesisText ?? '# Отчёт\n\nВывод по источникам [1].\n';
   let articleCalls = 0;
+  let modelCalls = 0;
+  let searchCalls = 0;
   const mock = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === 'string'
@@ -72,7 +74,10 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
           : (input as Request).url;
 
     if (url.includes('duckduckgo.com')) {
-      return new Response(DDG_HTML, {
+      searchCalls++;
+      const html = opts.failEmbeddings ? DDG_HTML.replaceAll('example.com%2F','example.com%2Flexical-') : opts.failAllArticles ? DDG_HTML.replaceAll('example.com%2F','example.com%2Ffailed-')
+        : opts.differentFacets && searchCalls>1 ? DDG_HTML.replaceAll('example.com%2F','example.com%2Ffacet-two-') : DDG_HTML;
+      return new Response(html, {
         status: 200,
         headers: { 'Content-Type': 'text/html' },
       });
@@ -87,15 +92,20 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
         headers: { 'Content-Type': 'text/html' },
       });
     }
+    if (url.includes('/api/ps')) return new Response(JSON.stringify({models:[{name:'qwen3.5:9b',context_length:81920}]}));
     if (url.includes('/api/chat')) {
+      modelCalls++;
       const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      expect(JSON.parse(bodyStr).options.num_ctx).toBe(81920);
       // The planner prompt says "исследовательский планировщик";
       // the synthesis prompt says "аналитик NotebookLM".
       if (bodyStr.includes('планировщик')) return ollamaNdjson(plannerText);
       if (bodyStr.includes('аналитик NotebookLM')) return ollamaNdjson(synthesisText);
+      if (bodyStr.includes('Исправитель исследовательского')) return ollamaNdjson(opts.repairText??'0');
       return ollamaNdjson('0'); // rerank fallback (shouldn't fire)
     }
     if (url.includes('/api/embeddings')) {
+      if(opts.failEmbeddings) return new Response('busy',{status:503});
       const vec = new Array(1024).fill(0.01);
       return new Response(JSON.stringify({ embedding: vec }), {
         status: 200,
@@ -109,7 +119,7 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
     globalThis.fetch = realFetch;
     stopMock = null;
   };
-  return { articleCalls: () => articleCalls };
+  return { articleCalls: () => articleCalls, modelCalls:()=>modelCalls, searchCalls:()=>searchCalls };
 }
 
 beforeAll(async () => {
@@ -184,8 +194,8 @@ async function runDeepResearch(
 
 describe('POST /api/notebooks/:id/deep-research', () => {
   it('runs plan → search → ingest → synthesise and persists a cited report', async () => {
-    installNetworkMock();
-    const r = await runDeepResearch({ question: 'Что такое A2A?' });
+    const counters=installNetworkMock({differentFacets:true});
+    const r = await runDeepResearch({ question: 'Что такое A2A?', maxSources:2 });
     try {
       expect(r.status).toBe(200);
 
@@ -215,6 +225,9 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       const done = r.events.find((e) => e.type === 'done');
       expect(done).toBeDefined();
       expect(done!.sourceCount).toBeGreaterThanOrEqual(2);
+      expect(counters.searchCalls()).toBe(2);
+      expect(counters.modelCalls()).toBe(2);
+      expect(done!.modelCalls).toBe(2);
       expect(typeof done!.artifactId).toBe('string');
 
       // Artifact persisted with the deep_research template.
@@ -231,11 +244,17 @@ describe('POST /api/notebooks/:id/deep-research', () => {
         status: string;
         sourceCount: number;
         queries: string[];
+        facets: {sourceCount:number;evidenceCount:number}[];
+        citations: {sourceId:string;url:string;text:string}[];
+        sourceDecisions:{status:string;queries:string[]}[];
       };
       expect(meta.template).toBe('deep_research');
       expect(meta.status).toBe('ready');
       expect(meta.sourceCount).toBeGreaterThanOrEqual(2);
       expect(meta.queries).toEqual(['протокол A2A', 'протокол MCP']);
+      expect(meta.facets.every(x=>x.sourceCount>0)).toBe(true);
+      expect(meta.citations.every(x=>x.url && x.sourceId && x.text)).toBe(true);
+      expect(meta.sourceDecisions.some(x=>x.status==='not_selected')).toBe(true);
       expect(art!.contentMd).toContain('# Отчёт');
 
       // Sources were actually added to the notebook.
@@ -259,6 +278,57 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       await r.close();
     }
   }, 60_000);
+
+  it('reuses indexed URLs and retains a report with a false citation as needs_review', async()=>{
+    const first=installNetworkMock({synthesisText:'# Report\n\nДоля 99% [999].'});
+    const r=await runDeepResearch({question:'reuse',maxSources:1});
+    try{
+      const done=r.events.find(e=>e.type==='done');
+      expect(done?.qualityStatus).toBe('needs_review');
+      expect(first.articleCalls()).toBe(0);
+      expect(first.modelCalls()).toBe(3);
+      const db=await env.getDb();
+      const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
+      const meta=JSON.parse(art.meta!);
+      expect(meta.verification.invalidRefs).toContain(999);
+      expect(meta.reusedSources.length).toBe(1);
+      expect(art.contentMd).toContain('Требуется проверка');
+    }finally{await r.close();}
+  });
+
+  it('repairs a flagged local draft once and stores only an improved report',async()=>{
+    const mock=installNetworkMock({synthesisText:'# Доклад\n\nДоля 99% [999].',repairText:'# Доклад\n\nДоступные сведения [1].'});
+    const r=await runDeepResearch({question:'repair',maxSources:2});
+    try{
+      const done=r.events.find(e=>e.type==='done');
+      expect(done?.qualityStatus).toBe('checked');
+      expect(mock.modelCalls()).toBe(3);
+      const db=await env.getDb();
+      const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
+      const meta=JSON.parse(art.meta!);
+      expect(meta.repair.accepted).toBe(true);
+      expect(meta.repair.after).toBeLessThan(meta.repair.before);
+      expect(art.contentMd).not.toContain('99%');
+    }finally{await r.close();}
+  });
+
+  it('keeps parsed sources searchable when the auxiliary embedding model is unavailable',async()=>{
+    const mock=installNetworkMock({failEmbeddings:true,plannerText:JSON.stringify(['протоколы','применение'])});
+    const r=await runDeepResearch({question:'Применение протоколов',maxSources:2});
+    try{
+      const done=r.events.find(e=>e.type==='done');
+      expect(done).toBeDefined();
+      expect(mock.modelCalls()).toBe(2);
+      const db=await env.getDb();
+      const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
+      const meta=JSON.parse(art.meta!);
+      expect(meta.retrievalMode).toBe('lexical');
+      expect(meta.citations.length).toBeGreaterThan(0);
+      expect(art.contentMd).toContain('полнотекстовый поиск');
+      const sql=await env.getRawSqlite();
+      expect((sql.prepare('SELECT COUNT(*) AS n FROM chunks WHERE vec_rowid=-1').get() as {n:number}).n).toBeGreaterThan(0);
+    }finally{await r.close();}
+  });
 
   it('emits an error when every article fetch fails', async () => {
     installNetworkMock({ failAllArticles: true });

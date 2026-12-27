@@ -42,8 +42,8 @@ const PHASE_LABEL: Record<DeepResearchPhase, string> = {
 export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
   const qc = useQueryClient();
   const [question, setQuestion] = useState('');
-  const [maxQueries, setMaxQueries] = useState(3);
-  const [maxSources, setMaxSources] = useState(5);
+  const [maxQueries, setMaxQueries] = useState(5);
+  const [maxSources, setMaxSources] = useState(12);
   const [phase, setPhase] = useState<UiPhase>('idle');
   const [serverPhase, setServerPhase] = useState<DeepResearchPhase | null>(null);
   const [ratio, setRatio] = useState(0);
@@ -193,7 +193,7 @@ export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
                 <input
                   type="range"
                   min={1}
-                  max={6}
+                  max={8}
                   value={maxQueries}
                   onChange={(e) => setMaxQueries(Number(e.target.value))}
                   className="w-full"
@@ -207,7 +207,7 @@ export function DeepResearchDialog({ notebookId, onClose, onCreated }: Props) {
                 <input
                   type="range"
                   min={1}
-                  max={10}
+                  max={24}
                   value={maxSources}
                   onChange={(e) => setMaxSources(Number(e.target.value))}
                   className="w-full"
