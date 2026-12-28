@@ -1,6 +1,7 @@
 import { config } from '../../config.js';
 import type { TtsProvider } from './tts.js';
 import { NoopTtsProvider } from './noopTts.js';
+import { LocalQwenTtsProvider } from './localQwenTts.js';
 import { MacSayTtsProvider } from './macSayTts.js';
 
 /**
@@ -33,6 +34,8 @@ export function resetTtsProvider(): void {
 function resolveTtsProvider(): TtsProvider {
   const id = (config.TTS_PROVIDER ?? 'noop').toLowerCase();
   switch (id) {
+    case 'local-qwen':
+      return new LocalQwenTtsProvider();
     case 'mac-say':
     case 'macsay':
       return new MacSayTtsProvider();

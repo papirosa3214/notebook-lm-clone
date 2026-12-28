@@ -75,7 +75,7 @@ const schema = z.object({
   // script-only mode (no audio is rendered, artifact has status='ready'
   // with audioFilename=null). Real engines (openai / mac-say / kokoro)
   // are stubbed in the factory and will land in subsequent commits.
-  TTS_PROVIDER: z.enum(['noop', 'openai', 'mac-say', 'kokoro']).default('noop'),
+  TTS_PROVIDER: z.enum(['noop', 'openai', 'mac-say', 'kokoro', 'local-qwen']).default('noop'),
 
   // Public base URL used to build share links. Falls back to a
   // relative path (`/shared/:token`) so dev still works without
