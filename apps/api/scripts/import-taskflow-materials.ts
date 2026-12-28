@@ -16,6 +16,7 @@ const orphan=rows.filter(r=>/^taskflow-[0-9a-f]{8}-[0-9a-f-]{27}\.md$/i.test(r.n
 const valid=rows.filter(r=>!orphan.includes(r));
 console.log(JSON.stringify({genuine:valid.length,orphanNoteProjections:orphan.length,apply:process.argv.includes('--apply')}));
 if(process.argv.includes('--apply'))for(const r of valid){
+ if(!r.original.length){const receipt=getRawSqlite().prepare('SELECT library_id,original_hash FROM library_legacy_documents WHERE legacy_id=?').get(r.id) as {library_id:string;original_hash:string}|undefined;if(!receipt||getOriginal(receipt.library_id)?.hash!==receipt.original_hash)throw new Error('legacy original absent without valid canonical receipt');console.log(JSON.stringify({legacyId:r.id,libraryId:receipt.library_id,reused:true,verified:true}));continue;}
  const sha=createHash('sha256').update(r.original).digest('hex');
  const folderId=ensureLibraryFolder(r.folder);
  const mime=r.name.toLowerCase().endsWith('.pdf')?'application/pdf':r.name.toLowerCase().endsWith('.docx')?'application/vnd.openxmlformats-officedocument.wordprocessingml.document':'application/octet-stream';

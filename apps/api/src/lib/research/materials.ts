@@ -50,7 +50,7 @@ export function saveMaterial(params:{title:string;bytes:Buffer;mime:string;text:
     return {id,assetHash:asset,reused:!!existing};
   })();
 }
-export function getOriginal(id:string){return getRawSqlite().prepare(`SELECT a.bytes,a.hash,a.size,m.filename,m.mime FROM library_material_meta m JOIN material_assets a ON a.hash=m.asset_hash WHERE m.library_id=?`).get(id) as {bytes:Buffer;hash:string;size:number;filename:string;mime:string}|undefined;}
+export function getOriginal(id:string){const db=getRawSqlite(),resolved=(db.prepare('SELECT library_id FROM library_legacy_documents WHERE legacy_id=?').get(id) as {library_id:string}|undefined)?.library_id??id;return db.prepare(`SELECT a.bytes,a.hash,a.size,m.filename,m.mime FROM library_material_meta m JOIN material_assets a ON a.hash=m.asset_hash WHERE m.library_id=?`).get(resolved) as {bytes:Buffer;hash:string;size:number;filename:string;mime:string}|undefined;}
 export function listMaterials(folderId:string|null,query=''){
   const db=getRawSqlite(), q=buildFtsQuery(query.trim());
   const folders=db.prepare('SELECT f.id,f.name,f.parent_id AS parentId,(SELECT count(*) FROM library_material_meta m WHERE m.folder_id=f.id) AS materialCount,(SELECT count(*) FROM library_folders c WHERE c.parent_id=f.id) AS folderCount FROM library_folders f WHERE f.parent_id IS ? ORDER BY f.name COLLATE NOCASE').all(folderId);
@@ -67,8 +67,12 @@ export function publishCheckedReport(id:string){return getRawSqlite().prepare(`I
 
 export function readMaterialText(id:string,offset:number,limit:number){
   const db=getRawSqlite(),resolved=(db.prepare('SELECT library_id FROM library_legacy_documents WHERE legacy_id=?').get(id) as {library_id:string}|undefined)?.library_id??id;
-  const row=db.prepare('SELECT s.id,s.title,s.url,m.is_source,m.is_document FROM library_sources s JOIN library_material_meta m ON m.library_id=s.id WHERE s.id=?').get(resolved) as {id:string;title:string;url:string|null;is_source:number;is_document:number}|undefined;
+  const row=db.prepare('SELECT s.id,s.title,s.url,m.is_source,m.is_document,m.asset_hash FROM library_sources s JOIN library_material_meta m ON m.library_id=s.id WHERE s.id=?').get(resolved) as {id:string;title:string;url:string|null;is_source:number;is_document:number;asset_hash:string|null}|undefined;
   if(!row)return null;
-  const text=(db.prepare('SELECT content FROM library_source_chunks WHERE library_id=? ORDER BY ordinal').all(resolved) as {content:string}[]).map(c=>c.content).join('\n');
+  const text=(db.prepare('SELECT content FROM library_source_chunks WHERE library_id=? ORDER BY ordinal').all(resolved) as {content:string}[]).map(c=>c.content).join(row.id===row.asset_hash?'':'\n');
   return {kind:'document',id:row.id,title:row.title,url:row.url,text:text.slice(offset,offset+limit),nextOffset:offset+limit<text.length?offset+limit:null};
 }
+
+export function listReportMaterials(id:string){return getRawSqlite().prepare(`SELECT DISTINCT s.id,s.title,s.url,a.size AS originalSize
+ FROM library_source_uses u JOIN library_sources s ON s.id=u.library_id JOIN library_material_meta m ON m.library_id=s.id
+ LEFT JOIN material_assets a ON a.hash=m.asset_hash WHERE u.artifact_id=? AND u.reason='checked_research' ORDER BY s.title`).all(id);}

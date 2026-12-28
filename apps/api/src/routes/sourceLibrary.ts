@@ -2,7 +2,7 @@ import type {FastifyPluginAsync} from 'fastify';
 import {z} from 'zod';
 import {requireKnowledgeOwner} from '../lib/research/ownerAccess.js';
 import {extractDocx,extractPdf,extractPlainText} from '../extractors/index.js';
-import {ensureLibraryFolder,listMaterials,moveMaterial,saveMaterial,getOriginal,listResearchReports,readMaterialText,cleanName} from '../lib/research/materials.js';
+import {ensureLibraryFolder,listMaterials,moveMaterial,saveMaterial,getOriginal,listResearchReports,readMaterialText,cleanName,listReportMaterials} from '../lib/research/materials.js';
 import {getRawSqlite} from '../db/index.js';
 import {admitLibrarySource,getLibrarySource,listLibrarySources,reuseLibrarySource,searchLibraryEvidence,searchLibraryReports,readLibraryReport} from '../lib/research/library.js';
 
@@ -23,6 +23,7 @@ export const sourceLibraryRoutes:FastifyPluginAsync=async app=>{
   });
   app.get<{Querystring:{folder?:string;q?:string}}>('/api/library/materials',async req=>listMaterials(req.query.folder||null,req.query.q?.slice(0,200)??''));
   app.get('/api/library/reports',async()=>({reports:listResearchReports()}));
+  app.get<{Params:{id:string}}>('/api/library/reports/:id/sources',async req=>({materials:listReportMaterials(req.params.id)}));
   app.post('/api/library/folders',async(req,reply)=>{
     const parsed=z.object({name:z.string().trim().min(1).max(100),parentId:z.string().nullable().optional()}).safeParse(req.body);
     if(!parsed.success)return reply.code(400).send({error:'invalid folder'});
