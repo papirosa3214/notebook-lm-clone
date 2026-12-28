@@ -628,6 +628,8 @@ export const DeepResearchMetaSchema = z.object({
   searchCostUsd:z.number().nonnegative().optional(),
   usage: z.object({inputTokens:z.number().int().nonnegative(),outputTokens:z.number().int().nonnegative(),reportedCalls:z.number().int().nonnegative()}).optional(),
   qualityStatus: z.enum(['checked', 'needs_review', 'partial']).optional(),
+  reportFormat: z.enum(['overview','comparison','applied','evidence']).optional(),
+  reportStructure: z.object({ok:z.boolean(),missing:z.array(z.string()),empty:z.array(z.string()),unexpected:z.array(z.string()),ordered:z.boolean()}).optional(),
   facets: z.array(z.object({
     area: z.string(), query: z.string(), candidates: z.number().int().nonnegative(),searchProvider:z.string().optional(),searchError:z.string().optional(),searchCostUsd:z.number().nonnegative().optional(),
     sourceCount: z.number().int().nonnegative(), evidenceCount: z.number().int().nonnegative(),
