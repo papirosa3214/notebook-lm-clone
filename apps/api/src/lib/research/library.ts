@@ -128,3 +128,25 @@ export function searchLibraryEvidence(query:string,topK=5){
     return [{kind:'source',id:s.id,title:s.title,url:s.url,location:'Фрагмент '+(best.ordinal+1),text:best.content.slice(start,start+700),capturedAt:s.captured_at}];
   });
 }
+
+const CHECKED_REPORT = "a.kind='report' AND json_valid(a.meta) AND json_extract(a.meta,'$.template')='deep_research' AND json_extract(a.meta,'$.status')='ready' AND json_extract(a.meta,'$.qualityStatus')='checked'";
+/** Search completed, checked reports in place. No additional copy or model call. */
+export function searchLibraryReports(query:string,topK=5){
+  const words=[...new Set((query.toLocaleLowerCase('ru').match(/[\p{L}\p{N}]+/gu)??[]).filter(w=>w.length>2).map(w=>w.slice(0,5)))].slice(0,20);
+  if(!words.length)return [];
+  const rows=getRawSqlite().prepare(`SELECT a.id,a.notebook_id,a.title,a.content_md,a.created_at FROM artifacts a WHERE ${CHECKED_REPORT}`).all() as {id:string;notebook_id:string;title:string;content_md:string;created_at:string}[];
+  return rows.flatMap(r=>{
+    const title=r.title.toLocaleLowerCase('ru'),text=r.content_md.toLocaleLowerCase('ru');
+    const hits=words.filter(w=>title.includes(w)||text.includes(w));
+    if(!hits.length)return [];
+    const at=hits.map(w=>text.indexOf(w)).find(x=>x>=0)??0;
+    const start=Math.max(0,at-200);
+    const score=hits.length*5+hits.filter(w=>title.includes(w)).length*4;
+    return [{kind:'research',id:r.id,title:r.title,notebookId:r.notebook_id,notebookPath:'/research/notebooks/'+r.notebook_id,
+      qualityStatus:'checked',capturedAt:r.created_at,text:r.content_md.slice(start,start+700),score}];
+  }).sort((a,b)=>b.score-a.score).slice(0,Math.max(1,Math.min(10,topK))).map(({score,...r})=>r);
+}
+export function readLibraryReport(id:string,offset:number,limit:number){
+  const row=getRawSqlite().prepare(`SELECT a.id,a.title,a.notebook_id,length(a.content_md) AS len,substr(a.content_md,?,?) AS text FROM artifacts a WHERE a.id=? AND ${CHECKED_REPORT}`).get(offset+1,limit,id) as {id:string;title:string;notebook_id:string;len:number;text:string}|undefined;
+  return row?{kind:'research',id:row.id,title:row.title,notebookId:row.notebook_id,notebookPath:'/research/notebooks/'+row.notebook_id,qualityStatus:'checked',text:row.text,nextOffset:offset+limit<row.len?offset+limit:null}:null;
+}

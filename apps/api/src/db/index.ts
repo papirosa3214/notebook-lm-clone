@@ -240,6 +240,18 @@ function migrate(sqlite: Database.Database) {
   // offered no picture.
   addColumnIfMissing(sqlite, 'sources', 'cover_image', 'TEXT');
 
+  // The job record is only queue/receipt metadata; the report itself remains
+  // a normal NotebookLM artifact. Durable request IDs prevent duplicate runs.
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS research_jobs (
+      id TEXT PRIMARY KEY, notebook_id TEXT NOT NULL REFERENCES notebooks(id) ON DELETE CASCADE,
+      request_json TEXT NOT NULL, status TEXT NOT NULL CHECK(status IN ('queued','running','ready','failed')),
+      phase TEXT, progress REAL DEFAULT 0, message TEXT, error TEXT,
+      created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_research_jobs_status ON research_jobs(status,created_at);
+  `);
+
   // One persistent, content-addressed library for selected source snapshots.
   // Notebook rows remain local references and their chunks remain a derived index.
   // Deleting a notebook never cascades to an admitted source snapshot.

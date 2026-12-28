@@ -18,6 +18,8 @@
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { nanoid } from 'nanoid';
+import {writeFileSync} from 'node:fs';
+import {join} from 'node:path';
 import { eq } from 'drizzle-orm';
 import { withApiTestEnv } from './helpers.js';
 import { artifacts, notebooks, sources } from '../db/schema.js';
@@ -59,7 +61,7 @@ let originalRerank: 'llm' | 'http' | 'noop' = 'llm';
 let realFetch: typeof fetch;
 let stopMock: (() => void) | null = null;
 
-function installNetworkMock(opts: { plannerText?: string; synthesisText?: string; failAllArticles?: boolean; differentFacets?: boolean; failEmbeddings?: boolean; repairText?: string } = {}) {
+function installNetworkMock(opts: { plannerText?: string; synthesisText?: string; failAllArticles?: boolean; differentFacets?: boolean; failEmbeddings?: boolean; repairText?: string; plannerGate?:Promise<void> } = {}) {
   const plannerText = opts.plannerText ?? JSON.stringify(['протокол A2A', 'протокол MCP']);
   const synthesisText = opts.synthesisText ?? '# Отчёт\n\nВывод по источникам [1].\n';
   let articleCalls = 0;
@@ -100,7 +102,7 @@ function installNetworkMock(opts: { plannerText?: string; synthesisText?: string
       expect(JSON.parse(bodyStr).options.num_ctx).toBe(81920);
       // The planner prompt says "исследовательский планировщик";
       // the synthesis prompt says "аналитик NotebookLM".
-      if (bodyStr.includes('планировщик')) return ollamaNdjson(plannerText);
+      if (bodyStr.includes('планировщик')) {await opts.plannerGate;return ollamaNdjson(plannerText);}
       if (bodyStr.includes('Аналитик отдельной области')) {
         const prompts=JSON.parse(bodyStr).messages;const match=prompts.at(-1).content.match(/\[(\d+)\]/);
         return ollamaNdjson('# Анализ\n\nФакт по источнику ['+(match?.[1]??'1')+'].');
@@ -409,5 +411,80 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       expect(meta.reusedSources).toHaveLength(1);
       expect(meta.retrievalMode).toBe('lexical');
     }finally{await r.close();}
+  });
+
+  it('owner background start returns before the model; retries are idempotent and report is paged',async()=>{
+    const token='c'.repeat(64), path=join(env.tmpDir,'owner-test-token');
+    writeFileSync(path,token,{mode:0o600});
+    process.env.NOTEBOOK_MCP_OWNER_TOKEN_FILE=path;
+    let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    const mock=installNetworkMock({plannerText:JSON.stringify(['протоколы']),plannerGate:gate});
+    const app=await env.getApp();
+    const headers={authorization:'Bearer '+token};
+    const payload={requestId:'background-fixture',question:'Протоколы',maxQueries:1,maxSources:1,minSourcesPerFacet:1};
+    try{
+      const noAuth=await app.inject({method:'POST',url:'/api/research/jobs',payload});
+      expect(noAuth.statusCode).toBe(401);
+      const start=await app.inject({method:'POST',url:'/api/research/jobs',headers,payload});
+      expect(start.statusCode).toBe(202);
+      const job=start.json();
+      expect(job.status).toBe('queued');
+      const retry=await app.inject({method:'POST',url:'/api/research/jobs',headers,payload});
+      expect(retry.statusCode).toBe(200);
+      expect(retry.json().jobId).toBe(job.jobId);
+      expect(retry.json().notebookId).toBe(job.notebookId);
+      const conflict=await app.inject({method:'POST',url:'/api/research/jobs',headers,payload:{...payload,question:'Другая тема'}});
+      expect(conflict.statusCode).toBe(409);
+      const before=(await app.inject({method:'GET',url:'/api/research/jobs/'+job.jobId,headers})).json();
+      expect(['queued','running']).toContain(before.status);
+      expect(before.content).toBeUndefined();
+      release();
+      let done:any;
+      for(let i=0;i<200;i++){
+        done=(await app.inject({method:'GET',url:'/api/research/jobs/'+job.jobId,headers})).json();
+        if(['ready','failed'].includes(done.status))break;
+        await new Promise(r=>setTimeout(r,20));
+      }
+      expect(done.status).toBe('ready');
+      expect(done.artifactId).toBe(job.jobId);
+      expect(done.qualityStatus).toBe('checked');
+      const matches=(await app.inject({method:'GET',url:'/api/library/search?scope=research&q='+encodeURIComponent('Протоколы')})).json().matches;
+      expect(matches.some((m:any)=>m.kind==='research'&&m.id===job.jobId)).toBe(true);
+      const report=(await app.inject({method:'GET',url:'/api/library/reports/'+job.jobId+'?limit=100'})).json();
+      expect(report.kind).toBe('research');expect(report.text.length).toBe(100);
+
+      expect(mock.modelCalls()).toBe(4);
+      const page=(await app.inject({method:'GET',url:'/api/research/jobs/'+job.jobId+'?result=1&limit=100',headers})).json();
+      expect(page.content.length).toBe(100);
+      expect(page.nextOffset).toBe(100);
+      const next=(await app.inject({method:'GET',url:'/api/research/jobs/'+job.jobId+'?result=1&offset=100&limit=100',headers})).json();
+      expect(next.content).not.toBe(page.content);
+      const sql=await env.getRawSqlite();
+      expect(sql.prepare("SELECT count(*) n FROM research_jobs WHERE id=?").get(job.jobId)).toEqual({n:1});
+      expect(sql.prepare("SELECT count(*) n FROM artifacts WHERE id=? AND notebook_id=?").get(job.jobId,job.notebookId)).toEqual({n:1});
+    }finally{release();await app.close();delete process.env.NOTEBOOK_MCP_OWNER_TOKEN_FILE;}
+  },15000);
+
+  it('startup restores completed receipt and marks interrupted jobs partial, not silently restarted',async()=>{
+    const sql=await env.getRawSqlite();
+    const token='d'.repeat(64),path=join(env.tmpDir,'recovery-token');
+    writeFileSync(path,token,{mode:0o600});process.env.NOTEBOOK_MCP_OWNER_TOKEN_FILE=path;
+    const insert=sql.prepare("INSERT INTO research_jobs(id,notebook_id,request_json,status,created_at,updated_at) VALUES (?,?,'{}','running',?,?)");
+    const artifact=sql.prepare("INSERT INTO artifacts(id,notebook_id,title,content_md,kind,meta) VALUES (?,?,'Recovery','Original partial text','report',?)");
+    for(const id of ['interrupted-job','committed-job']){
+      insert.run(id,NB_ID,new Date().toISOString(),new Date().toISOString());
+      artifact.run(id,NB_ID,JSON.stringify({template:'deep_research',status:id==='committed-job'?'ready':'running',qualityStatus:id==='committed-job'?'checked':'partial'}));
+    }
+    const mock=installNetworkMock();
+    const app=await env.getApp();
+    try{
+      const headers={authorization:'Bearer '+token};
+      const failed=(await app.inject({method:'GET',url:'/api/research/jobs/interrupted-job?result=1',headers})).json();
+      const committed=(await app.inject({method:'GET',url:'/api/research/jobs/committed-job',headers})).json();
+      expect(failed.status).toBe('failed');expect(failed.content).toBe('Original partial text');expect(failed.partial).toBe(true);
+      expect(committed.status).toBe('ready');expect(committed.progress).toBe(1);
+      expect(mock.modelCalls()).toBe(0);
+    }finally{await app.close();delete process.env.NOTEBOOK_MCP_OWNER_TOKEN_FILE;}
   });
 });
