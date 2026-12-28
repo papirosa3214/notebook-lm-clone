@@ -1,7 +1,7 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyBaseLogger } from 'fastify';
 import { eq } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
-import { DeepResearchDeltaSchema, DeepResearchMetaSchema, DeepResearchRequestSchema, type CitationChunk } from '@notebook/shared';
+import { DeepResearchDeltaSchema, DeepResearchMetaSchema, DeepResearchRequestSchema, type CitationChunk, type DeepResearchRequest } from '@notebook/shared';
 import { getDb, getRawSqlite } from '../db/index.js';
 import { artifacts, notebooks, sources } from '../db/schema.js';
 import { config } from '../config.js';
@@ -57,30 +57,24 @@ function parsePlan(raw: string, question: string, limit: number): {facets:Facet[
   return {facets:result.length ? result : [{area:question, query:question, candidates:0, sourceCount:0, evidenceCount:0}],fallback:!result.length};
 }
 
-/** Existing Deep Research pipeline: one planning call and one synthesis call,
- * no extra LLM rerank, all sources/citations and coverage stored with the result. */
-export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
-  app.post<{ Params: { id: string } }>('/api/notebooks/:id/deep-research', async (req,reply) => {
-    if (!config.DEEP_RESEARCH_ENABLED) return reply.code(503).send({error:'deep research disabled (DEEP_RESEARCH_ENABLED=false)'});
-    const parsed=DeepResearchRequestSchema.safeParse(req.body ?? {});
-    if (!parsed.success) return reply.code(400).send({error:parsed.error.format()});
+/** Single research engine for interactive streams and durable owner jobs. */
+export async function executeDeepResearch(input:{
+  notebookId:string; request:DeepResearchRequest; artifactId?:string;
+  send:(delta:unknown)=>void; logger:Pick<FastifyBaseLogger,'warn'|'error'>;
+}):Promise<void>{
+    const {notebookId,request,send,logger}=input;
     const db=getDb();
-    const nb=db.select().from(notebooks).where(eq(notebooks.id,req.params.id)).get();
-    if (!nb) return reply.code(404).send({error:'notebook not found'});
-    const {question,maxQueries,maxSources,resultsPerQuery,minSourcesPerFacet,candidatesPerFacet,searchProvider}=parsed.data;
+    const nb=db.select().from(notebooks).where(eq(notebooks.id,notebookId)).get();
+    if(!nb)throw new Error('notebook not found');
+    const {question,maxQueries,maxSources,resultsPerQuery,minSourcesPerFacet,candidatesPerFacet,searchProvider}=request;
     const registry=qualifiedRegistry();
     // Research has an economical default independent of the notebook chat.
     // An explicitly selected provider/model is respected, no hidden fallback.
-    const providerId=parsed.data.provider ?? 'ollama';
+    const providerId=request.provider ?? 'ollama';
     const provider=getProvider(providerId);
-    const model=parsed.data.model ?? (providerId==='ollama' ? 'qwen3.5:9b' :
+    const model=request.model ?? (providerId==='ollama' ? 'qwen3.5:9b' :
       providerId===nb.defaultProvider ? nb.defaultModel : provider.defaultModel);
-    reply.raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache',Connection:'keep-alive','X-Accel-Buffering':'no'});
-    const send=(delta:unknown)=>{
-      const parsed=DeepResearchDeltaSchema.safeParse(delta);
-      if(parsed.success && !reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(parsed.data)}\n\n`);
-    };
-    const artifactId=nanoid(12);
+    const artifactId=input.artifactId??nanoid(12);
     const startedAt=new Date().toISOString();
     let facets:Facet[]=[];
     let plannerFallback=false;
@@ -110,7 +104,7 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
       const heading = status==='running' ? '# Исследование выполняется' : '# Частичный результат исследования';
       const progress = ['Области:',...facets.map(f=>`- ${f.area}: ${f.sourceCount} источников, ${f.evidenceCount} фрагментов`)].join('\n');
       const markdown=(body.trim() || `${heading}\n\n${question}\n\n${progress}`) + (error ? `\n\n> Исследование не завершено: ${error}` : '');
-      const values={id:artifactId,notebookId:req.params.id,title:`Deep Research — ${question.slice(0,60)}`,
+      const values={id:artifactId,notebookId:notebookId,title:`Deep Research — ${question.slice(0,60)}`,
         contentMd:markdown,kind:'report' as const,meta:JSON.stringify(meta)};
       db.insert(artifacts).values(values).onConflictDoUpdate({target:artifacts.id,set:{contentMd:markdown,meta:values.meta}}).run();
     };
@@ -185,7 +179,7 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
 
       // Reuse already parsed sources in this notebook. Never re-index the same URL
       // simply because another facet or future research found it again.
-      const prior=new Map(db.select().from(sources).where(eq(sources.notebookId,req.params.id)).all()
+      const prior=new Map(db.select().from(sources).where(eq(sources.notebookId,notebookId)).all()
         .filter(s=>s.status==='ready' && s.url && Date.now()-Date.parse(s.createdAt)<=7*86400000).map(s=>[researchUrl(s.url!),s]));
       const attempted=candidates;
       const idsByQuery=new Map(facets.map(f=>[f.query,new Set<string>()]));
@@ -221,17 +215,17 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
               used={id:existing.id,title:existing.title,url:candidate.url};
               reused.push(used);
             }else if(cached){
-              const source=reuseLibrarySource(req.params.id,cached.id,sourceId);
+              const source=reuseLibrarySource(notebookId,cached.id,sourceId);
               if(!source)throw new Error('сохранённый источник больше не доступен');
               used={id:source.id,title:source.title,url:candidate.url};
               reused.push(used);
             }else{
               const extracted=await fetchUrlToMarkdown(candidate.url);
               if(extracted.markdown.trim().length<150) throw new Error('слишком мало полного текста');
-              db.insert(sources).values({id:sourceId,notebookId:req.params.id,kind:'url',title:extracted.title,url:candidate.url,status:'parsing'}).run();
+              db.insert(sources).values({id:sourceId,notebookId:notebookId,kind:'url',title:extracted.title,url:candidate.url,status:'parsing'}).run();
               inserted=true;
               await ensureEmbedding();
-              const input={notebookId:req.params.id,sourceId,kind:'url' as const,title:extracted.title,url:candidate.url,content:extracted.markdown};
+              const input={notebookId:notebookId,sourceId,kind:'url' as const,title:extracted.title,url:candidate.url,content:extracted.markdown};
               try {await addSourceText(input,undefined,{lexicalOnly:!useDense});}
               catch(err){
                 // Failed dense indexing already rolls back its own partial rows.
@@ -273,13 +267,13 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
         const scoped=[...(idsByQuery.get(f.query)??[])];
         if(!scoped.length)return [];
         try{
-          const main=(await retrieve(req.params.id,f.query,localAnalysis?10:4,scoped,useDense)).map(mapChunk);
+          const main=(await retrieve(notebookId,f.query,localAnalysis?10:4,scoped,useDense)).map(mapChunk);
           const priority:CitationChunk[][]=[];
           for(const q of f.qualified??[]){
             const ids=allSources().filter(x=>scoped.includes(x.id)&&isQualifiedUrl(x.url,q)).map(x=>x.id);
             if(!ids.length)continue;
             const found=main.filter(c=>ids.includes(c.sourceId));
-            priority.push(found.length?found.slice(0,2):(await retrieve(req.params.id,f.query,2,ids,useDense)).map(mapChunk));
+            priority.push(found.length?found.slice(0,2):(await retrieve(notebookId,f.query,2,ids,useDense)).map(mapChunk));
           }
           return balancedEvidence([...priority,main],12000,10);
         }catch{return [];}
@@ -395,14 +389,32 @@ export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
       send({type:'token',text:body});
       persist('ready',null,qualityStatus);
       if(qualityStatus==='checked'){
-        try{checkedCitedSources(req.params.id,artifactId,reportBody,citations);}
-        catch(err){req.log.warn({err},'research saved; library source admission failed');}
+        try{checkedCitedSources(notebookId,artifactId,reportBody,citations);}
+        catch(err){logger.warn({err},'research saved; library source admission failed');}
       }
       send({type:'done',artifactId,sourceCount:allSources().length,citationCount:citations.length,modelCalls:calls,qualityStatus});
     }catch(err){
       const reason=err instanceof Error?err.message:String(err);
-      try{persist('failed',reason,'partial');}catch(e){req.log.error({err:e},'could not persist partial research');}
+      try{persist('failed',reason,'partial');}catch(e){logger.error({err:e},'could not persist partial research');}
       send({type:'error',message:reason});
-    }finally{if(embeddingPrepared) await autoReleaseEmbedding();reply.raw.end();}
+    }finally{if(embeddingPrepared) await autoReleaseEmbedding();}
+}
+
+export const deepResearchRoutes: FastifyPluginAsync = async (app) => {
+  app.post<{ Params: { id: string } }>('/api/notebooks/:id/deep-research', async (req,reply) => {
+    if(!config.DEEP_RESEARCH_ENABLED)return reply.code(503).send({error:'deep research disabled (DEEP_RESEARCH_ENABLED=false)'});
+    const parsed=DeepResearchRequestSchema.safeParse(req.body??{});
+    if(!parsed.success)return reply.code(400).send({error:parsed.error.format()});
+    const notebookId=req.params.id;
+    if(!getDb().select().from(notebooks).where(eq(notebooks.id,notebookId)).get())return reply.code(404).send({error:'notebook not found'});
+    reply.hijack();
+    reply.raw.writeHead(200,{'Content-Type':'text/event-stream','Cache-Control':'no-cache',Connection:'keep-alive','X-Accel-Buffering':'no'});
+    const send=(delta:unknown)=>{
+      const parsed=DeepResearchDeltaSchema.safeParse(delta);
+      if(parsed.success&&!reply.raw.destroyed)reply.raw.write(`data: ${JSON.stringify(parsed.data)}\n\n`);
+    };
+    try{await executeDeepResearch({notebookId,request:parsed.data,send,logger:req.log});}
+    catch(err){send({type:'error',message:err instanceof Error?err.message:String(err)});}
+    finally{reply.raw.end();}
   });
 };
