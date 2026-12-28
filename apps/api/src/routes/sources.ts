@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { getDb, getRawSqlite } from '../db/index.js';
 import { notebooks, sources } from '../db/schema.js';
 import { extractDocx, extractPdf, extractPlainText } from '../extractors/index.js';
+import { retainSourceOriginal, cleanName } from '../lib/research/materials.js';
 import { fetchUrlToMarkdown } from '../extractors/url.js';
 import { fetchYouTubeTranscript } from '../extractors/youtube.js';
 import { fetchYouTubeAudio } from '../extractors/ytAudio.js';
@@ -155,7 +156,7 @@ export const sourceRoutes: FastifyPluginAsync = async (app) => {
           await autoPrepareEmbedding();
           try {
             emit.progress('fetching', 0.1, `Загружаю ${new URL(url).hostname}…`, localId);
-            const { markdown, title: fetchedTitle, coverImage } =
+            const { markdown, title: fetchedTitle, coverImage, original } =
               await fetchUrlToMarkdown(url);
 
             const finalTitle = title ?? fetchedTitle;
@@ -187,6 +188,7 @@ export const sourceRoutes: FastifyPluginAsync = async (app) => {
             );
 
             emit.progress('storing', 0.95, 'Сохраняю…', localId);
+            if(original)retainSourceOriginal(localId,original.bytes,original.filename,original.mime);
             db.update(sources)
               .set({ status: 'ready' })
               .where(eq(sources.id, localId))
@@ -293,7 +295,7 @@ export const sourceRoutes: FastifyPluginAsync = async (app) => {
         return reply.code(413).send({ error: 'file exceeds 50MB limit' });
       }
 
-      const filename = sanitizeFilename(file.filename);
+      const filename = cleanName(file.filename);
       const lower = filename.toLowerCase();
       const localId = nanoid(12);
       db.insert(sources)
@@ -323,6 +325,7 @@ export const sourceRoutes: FastifyPluginAsync = async (app) => {
           url: null,
           content: text,
         });
+        retainSourceOriginal(localId,buffer,filename,file.mimetype||'application/octet-stream');
         db.update(sources)
           .set({ status: 'ready' })
           .where(eq(sources.id, localId))

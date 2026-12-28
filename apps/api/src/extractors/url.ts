@@ -17,7 +17,7 @@ export class FetchError extends Error {
 
 export async function fetchUrlToMarkdown(
   url: string,
-): Promise<{ markdown: string; title: string; coverImage: string | null }> {
+): Promise<{ markdown: string; title: string; coverImage: string | null; original: {bytes:Buffer;filename:string;mime:string} }> {
   const res = await fetch(url, {
     headers: {
       'User-Agent': 'Mozilla/5.0 (compatible; NotebookBot/0.1)',
@@ -51,9 +51,15 @@ export async function fetchUrlToMarkdown(
     const bytes = Buffer.concat(parts);
     if (bytes.subarray(0,5).toString() !== '%PDF-') throw new Error('URL did not return a PDF document');
     const markdown = await extractResearchPdf(bytes);
-    return {markdown, title: decodeURIComponent(new URL(res.url || url).pathname.split('/').pop() || 'PDF'), coverImage:null};
+    const filename=decodeURIComponent(new URL(res.url || url).pathname.split('/').pop() || 'document.pdf');
+    return {markdown, title:filename, coverImage:null,original:{bytes,filename,mime:'application/pdf'}};
   }
-  const raw = await res.text();
+  const maxBytes=16*1024*1024;
+  if(Number(res.headers.get('content-length')??0)>maxBytes)throw new Error('HTML exceeds 16 MiB');
+  const reader=res.body?.getReader();if(!reader)throw new Error('Empty HTML response');
+  const parts:Uint8Array[]=[];let size=0;
+  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>maxBytes){await reader.cancel();throw new Error('HTML exceeds 16 MiB');}parts.push(value);}}finally{reader.releaseLock();}
+  const originalBytes=Buffer.concat(parts),raw=originalBytes.toString('utf8');
   const title = extractTitle(raw) ?? new URL(url).hostname;
   // Resolve the picture against the *final* URL, not the one we asked
   // for — most sites redirect www/non-www and emit a relative og:image.
@@ -72,7 +78,7 @@ export async function fetchUrlToMarkdown(
     uppercaseHeadings: false,
   });
   const markdown = md.replace(/\n{3,}/g, '\n\n').trim();
-  return { markdown, title, coverImage };
+  return { markdown, title, coverImage, original:{bytes:originalBytes,filename:title.slice(0,200)+'.html',mime:'text/html'} };
 }
 
 function stripNonContent(html: string): string {

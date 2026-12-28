@@ -460,9 +460,9 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       expect(done.artifactId).toBe(job.jobId);
       expect(done.qualityStatus).toBe('checked');
       expect(done.reportFormat).toBe('overview');
-      const matches=(await app.inject({method:'GET',url:'/api/library/search?scope=research&q='+encodeURIComponent('Протоколы')})).json().matches;
+      const matches=(await app.inject({headers,method:'GET',url:'/api/library/search?scope=research&q='+encodeURIComponent('Протоколы')})).json().matches;
       expect(matches.some((m:any)=>m.kind==='research'&&m.id===job.jobId)).toBe(true);
-      const report=(await app.inject({method:'GET',url:'/api/library/reports/'+job.jobId+'?limit=100'})).json();
+      const report=(await app.inject({headers,method:'GET',url:'/api/library/reports/'+job.jobId+'?limit=100'})).json();
       expect(report.kind).toBe('research');expect(report.text.length).toBe(100);
 
       expect(mock.modelCalls()).toBe(4);

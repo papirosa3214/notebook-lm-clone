@@ -7,11 +7,11 @@ import SourceLibraryPage from './SourceLibraryPage';
 import {api} from '../lib/api';
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 it('keeps unsaved candidates separate, permits explicit save and attach, and reads only expanded source',async()=>{
- const snapshot={id:'snap',title:'Проверенный материал',url:'https://example.com/p',kind:'url',captured_at:'2026-12-27T00:00:00Z',admitted_at:'2026-12-27T00:00:00Z',reusable_web:1};
+ const snapshot={id:'snap',title:'Проверенный материал',url:'https://example.com/p',kind:'url',captured_at:'2026-12-27T00:00:00Z',capturedAt:'2026-12-27T00:00:00Z',folderId:null,isSource:1,isDocument:0,originalSize:null,admitted_at:'2026-12-27T00:00:00Z',reusable_web:1};
  const get=vi.spyOn(api,'get').mockImplementation(async path=>{
   if(path.includes('candidates'))return {sources:[{id:'raw',title:'Неразобранный материал',notebook_id:'nb',notebook_title:'Исследование'}]} as never;
   if(path.includes('/snap'))return {...snapshot,chunks:[{ordinal:0,content:'Нужный текст источника'}]} as never;
-  return {sources:[snapshot]} as never;
+  return {folders:[],allFolders:[],materials:[snapshot]} as never;
  });
  vi.spyOn(api,'listNotebooks').mockResolvedValue({notebooks:[{id:'nb',title:'Исследование'}]} as never);
  const post=vi.spyOn(api,'post').mockResolvedValue(snapshot as never);
@@ -22,7 +22,7 @@ it('keeps unsaved candidates separate, permits explicit save and attach, and rea
  expect(await screen.findByText('Нужный текст источника')).toBeInTheDocument();
  fireEvent.click(await screen.findByText('Сохранить'));
  await waitFor(()=>expect(post).toHaveBeenCalledWith('/api/library/sources',{notebookId:'nb',sourceId:'raw'}));
- fireEvent.change(screen.getByRole('combobox'),{target:{value:'nb'}});
+ fireEvent.change(screen.getByRole('combobox',{name:'Добавлять в блокнот'}),{target:{value:'nb'}});
  fireEvent.click(screen.getByText('В блокнот'));
  await waitFor(()=>expect(post).toHaveBeenCalledWith('/api/notebooks/nb/library/snap',{}));
 });

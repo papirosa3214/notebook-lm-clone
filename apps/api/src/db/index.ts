@@ -276,6 +276,53 @@ function migrate(sqlite: Database.Database) {
     CREATE VIRTUAL TABLE IF NOT EXISTS library_sources_fts USING fts5(title, content, content='', tokenize='unicode61');
   `);
   addColumnIfMissing(sqlite, 'sources', 'library_id', 'TEXT');
+  // Original bytes live once by SHA-256. A notebook work source and a library
+  // material are references to the same asset, not independent file copies.
+  sqlite.exec(`
+    CREATE TABLE IF NOT EXISTS library_folders (
+      id TEXT PRIMARY KEY, parent_id TEXT REFERENCES library_folders(id),
+      name TEXT NOT NULL, created_at TEXT NOT NULL
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS library_folder_identity ON library_folders(COALESCE(parent_id,''),name COLLATE NOCASE);
+    CREATE TABLE IF NOT EXISTS material_assets (
+      hash TEXT PRIMARY KEY, bytes BLOB NOT NULL, size INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS notebook_originals (
+      source_id TEXT PRIMARY KEY REFERENCES sources(id) ON DELETE CASCADE,
+      asset_hash TEXT NOT NULL REFERENCES material_assets(hash), filename TEXT NOT NULL, mime TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS library_material_meta (
+      library_id TEXT PRIMARY KEY REFERENCES library_sources(id) ON DELETE CASCADE,
+      folder_id TEXT REFERENCES library_folders(id), asset_hash TEXT REFERENCES material_assets(hash),
+      filename TEXT, mime TEXT, is_source INTEGER NOT NULL DEFAULT 0, is_document INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE INDEX IF NOT EXISTS library_material_hash ON library_material_meta(asset_hash);
+    CREATE TABLE IF NOT EXISTS library_legacy_documents (
+      legacy_id TEXT PRIMARY KEY, library_id TEXT NOT NULL REFERENCES library_sources(id),
+      original_hash TEXT NOT NULL, imported_at TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS library_research_reports (
+      id TEXT PRIMARY KEY, notebook_id TEXT NOT NULL, title TEXT NOT NULL, content_md TEXT NOT NULL,
+      created_at TEXT NOT NULL, meta TEXT NOT NULL
+    );
+    CREATE TRIGGER IF NOT EXISTS material_gc_notebook AFTER DELETE ON notebook_originals BEGIN
+      DELETE FROM material_assets WHERE hash=OLD.asset_hash
+        AND NOT EXISTS(SELECT 1 FROM notebook_originals WHERE asset_hash=OLD.asset_hash)
+        AND NOT EXISTS(SELECT 1 FROM library_material_meta WHERE asset_hash=OLD.asset_hash);
+    END;
+    CREATE TRIGGER IF NOT EXISTS material_gc_library AFTER DELETE ON library_material_meta WHEN OLD.asset_hash IS NOT NULL BEGIN
+      DELETE FROM material_assets WHERE hash=OLD.asset_hash
+        AND NOT EXISTS(SELECT 1 FROM notebook_originals WHERE asset_hash=OLD.asset_hash)
+        AND NOT EXISTS(SELECT 1 FROM library_material_meta WHERE asset_hash=OLD.asset_hash);
+    END;
+    INSERT OR IGNORE INTO library_material_meta(library_id,is_source,is_document)
+      SELECT id,CASE WHEN kind IN ('url','youtube') THEN 1 ELSE 0 END,CASE WHEN kind='file' THEN 1 ELSE 0 END FROM library_sources;
+    INSERT OR IGNORE INTO library_research_reports(id,notebook_id,title,content_md,created_at,meta)
+      SELECT id,notebook_id,title,content_md,created_at,meta FROM artifacts
+      WHERE kind='report' AND json_valid(meta) AND json_extract(meta,'$.template')='deep_research'
+      AND json_extract(meta,'$.status')='ready' AND json_extract(meta,'$.qualityStatus')='checked';
+  `);
+
 
   // Thematic grouping of sources. One row per notebook; `signature`
   // encodes the exact source set the grouping was built from, so a

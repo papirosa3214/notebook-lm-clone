@@ -18,7 +18,9 @@ const failure = (message) => ({ isError:true, content:[{ type:'text', text:messa
 async function get(path) {
   let response;
   try {
-    response = await fetch(base + path, { method:'GET', redirect:'error', signal:AbortSignal.timeout(45_000) });
+    const token=(await readFile(ownerPath,'utf8')).trim();
+    if(!/^[a-f0-9]{64}$/.test(token))throw new Error('Owner token unavailable');
+    response = await fetch('http://127.0.0.1:4001' + path, { method:'GET', headers:{authorization:'Bearer '+token}, redirect:'error', signal:AbortSignal.timeout(45_000) });
   } catch {
     throw new Error('NotebookLM did not respond. Verify its local service and try again.');
   }
@@ -57,12 +59,12 @@ function build(owner=false) {
     });
   }
   if(owner){
-    tool('knowledge_search','Search the owner’s personal knowledge base: notes, document collections and selected NotebookLM source snapshots and completed checked reports. No agent memory, task output or logs. Returns short exact passages and stable references.',{
+    tool('knowledge_search','Search the owner’s personal knowledge base: notes, the unified document/source library and completed checked reports. No agent memory, task output or logs. Returns short exact passages and stable references.',{
       query:z.string().trim().min(2).max(1200),scope:z.enum(['all','note','document','source','research']).default('all'),topK:z.number().int().min(1).max(10).default(5)
     },async({query,scope,topK})=>{
       const settled=await Promise.allSettled([
-        (scope==='source'||scope==='research')?Promise.resolve({matches:[]}):taskflowKnowledge({op:'search',query,kind:scope,topK}),
-        scope==='all'||scope==='source'||scope==='research'?get('/api/library/search?'+new URLSearchParams({q:query,topK:String(topK),scope})):Promise.resolve({matches:[]})
+        (scope==='all'||scope==='note')?taskflowKnowledge({op:'search',query,kind:'note',topK}):Promise.resolve({matches:[]}),
+        scope!=='note'?get('/api/library/search?'+new URLSearchParams({q:query,topK:String(topK),scope})):Promise.resolve({matches:[]})
       ]);
       const groups=settled.flatMap(r=>r.status==='fulfilled'?[r.value]:[]);
       if(!groups.length)throw new Error('Notebook knowledge search unavailable.');
@@ -76,7 +78,8 @@ function build(owner=false) {
       kind:z.enum(['note','document','source','research']),id:identifier,offset:z.number().int().min(0).max(10000000).default(0),limit:z.number().int().min(1).max(2400).default(1200)
     },async({kind,id,offset,limit})=>{
       if(kind==='research')return get('/api/library/reports/'+encodeURIComponent(id)+'?'+new URLSearchParams({offset:String(offset),limit:String(limit)}));
-      if(kind!=='source'){
+      if(kind==='document')return get('/api/library/materials/'+encodeURIComponent(id)+'/text?'+new URLSearchParams({offset:String(offset),limit:String(limit)}));
+      if(kind==='note'){
         const data=await taskflowKnowledge({op:'read',kind,id,offset,limit});
         if(!data)throw new Error('Notebook knowledge material not found or excluded.');
         return data;
