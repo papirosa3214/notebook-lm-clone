@@ -4,6 +4,7 @@ import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { getDb } from '../db/index.js';
 import { notebooks, sources } from '../db/schema.js';
+import { retainSourceOriginal } from '../lib/research/materials.js';
 import { fetchUrlToMarkdown } from '../extractors/url.js';
 import { searchWeb } from '../extractors/websearch.js';
 import { addSourceText } from '../vectordb/client.js';
@@ -62,7 +63,7 @@ export const searchRoutes: FastifyPluginAsync = async (app) => {
         const r = results[i]!;
         const localId = localIds[i]!;
         try {
-          const { markdown, title: fetchedTitle } = await fetchUrlToMarkdown(r.url);
+          const { markdown, title: fetchedTitle, original } = await fetchUrlToMarkdown(r.url);
           await addSourceText({
             notebookId: req.params.id,
             sourceId: localId,
@@ -71,6 +72,7 @@ export const searchRoutes: FastifyPluginAsync = async (app) => {
             url: r.url,
             content: markdown,
           });
+          if(original)retainSourceOriginal(localId,original.bytes,original.filename,original.mime);
           db.update(sources)
             .set({ title: r.title || fetchedTitle, status: 'ready' })
             .where(eq(sources.id, localId))

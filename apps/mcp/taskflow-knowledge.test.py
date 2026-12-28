@@ -25,9 +25,10 @@ class Knowledge(unittest.TestCase):
   return json.loads(p.stdout)
  def test_search_only_canonical(self):
   hits=self.call('search',kind='all',query='Протоколы',topK=10)['matches']
-  self.assertEqual({x['id'] for x in hits},{'n','real'})
+  self.assertEqual({x['id'] for x in hits},{'n'})
  def test_read_scoped(self):
   self.assertIsNone(self.call('read',kind='note',id='r',offset=0,limit=20))
   self.assertIsNone(self.call('read',kind='document',id='t',offset=0,limit=20))
+  self.assertIsNone(self.call('read',kind='document',id='real',offset=0,limit=20))
   self.assertEqual(self.call('read',kind='note',id='n',offset=0,limit=9)['text'],'Протоколы')
 if __name__=='__main__':unittest.main()

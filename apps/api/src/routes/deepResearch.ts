@@ -9,6 +9,7 @@ import { getProvider } from '../providers/index.js';
 import { retrieve, addSourceText, VectorDbError } from '../vectordb/client.js';
 import { fetchUrlToMarkdown } from '../extractors/url.js';
 import { searchResearchWeb } from '../lib/research/searchBridge.js';
+import {retainSourceOriginal,publishCheckedReport} from '../lib/research/materials.js';
 import { checkedCitedSources, freshLibrarySource, libraryCandidates, reuseLibrarySource } from '../lib/research/library.js';
 import { qualifiedRegistry, qualifiedForFacet, isQualifiedUrl, type QualifiedSource } from '../lib/research/qualifiedSources.js';
 import { autoPrepareEmbedding, autoReleaseEmbedding } from '../embedding/lifecycle.js';
@@ -235,6 +236,7 @@ export async function executeDeepResearch(input:{
                 useDense=false;
                 await addSourceText(input,undefined,{lexicalOnly:true});
               }
+              if(extracted.original)retainSourceOriginal(sourceId,extracted.original.bytes,extracted.original.filename,extracted.original.mime);
               db.update(sources).set({status:'ready'}).where(eq(sources.id,sourceId)).run();
               used={id:sourceId,title:extracted.title,url:candidate.url};
               added.push(used);
@@ -394,7 +396,7 @@ export async function executeDeepResearch(input:{
       send({type:'token',text:body});
       persist('ready',null,qualityStatus);
       if(qualityStatus==='checked'){
-        try{checkedCitedSources(notebookId,artifactId,reportBody,citations);}
+        try{publishCheckedReport(artifactId);checkedCitedSources(notebookId,artifactId,reportBody,citations);}
         catch(err){logger.warn({err},'research saved; library source admission failed');}
       }
       send({type:'done',artifactId,sourceCount:allSources().length,citationCount:citations.length,modelCalls:calls,qualityStatus});

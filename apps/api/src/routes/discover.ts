@@ -9,6 +9,7 @@ import {
 } from '@notebook/shared';
 import { getDb } from '../db/index.js';
 import { notebooks, sources } from '../db/schema.js';
+import { retainSourceOriginal } from '../lib/research/materials.js';
 import { fetchUrlToMarkdown } from '../extractors/url.js';
 import { searchWeb } from '../extractors/websearch.js';
 import { addSourceText } from '../vectordb/client.js';
@@ -87,7 +88,7 @@ export const discoverRoutes: FastifyPluginAsync = async (app) => {
                 stageBase + 0.1 / total,
                 `(${i + 1}/${total}) Загружаю ${new URL(url).hostname}…`,
               );
-              const { markdown, title: fetchedTitle } = await fetchUrlToMarkdown(url);
+              const { markdown, title: fetchedTitle, original } = await fetchUrlToMarkdown(url);
               emit.progress(
                 'embedding',
                 stageBase + 0.3 / total,
@@ -106,6 +107,7 @@ export const discoverRoutes: FastifyPluginAsync = async (app) => {
                 stageBase + 0.4 / total,
                 `(${i + 1}/${total}) Сохраняю…`,
               );
+              if(original)retainSourceOriginal(localId,original.bytes,original.filename,original.mime);
               db.update(sources)
                 .set({ title: fetchedTitle, status: 'ready' })
                 .where(eq(sources.id, localId))
