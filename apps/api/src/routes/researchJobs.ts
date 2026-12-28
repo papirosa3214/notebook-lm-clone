@@ -31,14 +31,15 @@ function overview(job:Job,offset?:number,limit=4000){
   const db=getRawSqlite();
   const report=db.prepare(`SELECT id,title,
     json_extract(meta,'$.qualityStatus') AS qualityStatus,
+    json_extract(meta,'$.reportFormat') AS reportFormat,
     json_extract(meta,'$.sourceCount') AS sourceCount,
     json_extract(meta,'$.citationCount') AS citationCount,
     json_extract(meta,'$.modelCalls') AS modelCalls,
     length(content_md) AS textLength
-    FROM artifacts WHERE id=? AND notebook_id=? AND json_valid(meta)`).get(job.id,job.notebook_id) as {id:string;title:string;qualityStatus:string|null;sourceCount:number|null;citationCount:number|null;modelCalls:number|null;textLength:number}|undefined;
+    FROM artifacts WHERE id=? AND notebook_id=? AND json_valid(meta)`).get(job.id,job.notebook_id) as {id:string;title:string;qualityStatus:string|null;reportFormat:string|null;sourceCount:number|null;citationCount:number|null;modelCalls:number|null;textLength:number}|undefined;
   const response:any={jobId:job.id,notebookId:job.notebook_id,artifactId:report?.id??null,
     status:job.status,phase:job.phase,progress:job.progress,message:job.message,error:job.error,
-    qualityStatus:report?.qualityStatus??null,sourceCount:report?.sourceCount??0,citationCount:report?.citationCount??0,
+    qualityStatus:report?.qualityStatus??null,reportFormat:report?.reportFormat??null,sourceCount:report?.sourceCount??0,citationCount:report?.citationCount??0,
     modelCalls:report?.modelCalls??0,createdAt:job.created_at,updatedAt:job.updated_at,
     notebookPath:'/research/notebooks/'+job.notebook_id};
   if(offset!==undefined){

@@ -24,6 +24,7 @@ import { eq } from 'drizzle-orm';
 import { withApiTestEnv } from './helpers.js';
 import { artifacts, notebooks, sources } from '../db/schema.js';
 import { config } from '../config.js';
+import { REPORT_FORMATS } from '../lib/research/reportTemplate.js';
 import { resetRerankProvider } from '../lib/rerank/factory.js';
 
 const env = withApiTestEnv();
@@ -61,9 +62,11 @@ let originalRerank: 'llm' | 'http' | 'noop' = 'llm';
 let realFetch: typeof fetch;
 let stopMock: (() => void) | null = null;
 
+const validReport = (format: keyof typeof REPORT_FORMATS = 'overview') => '<!-- report-format: '+format+' -->\n'+REPORT_FORMATS[format].sections.map(heading=>'## '+heading+'\n\nДоступные сведения по источникам [1].').join('\n\n');
+
 function installNetworkMock(opts: { plannerText?: string; synthesisText?: string; failAllArticles?: boolean; differentFacets?: boolean; failEmbeddings?: boolean; repairText?: string; plannerGate?:Promise<void> } = {}) {
   const plannerText = opts.plannerText ?? JSON.stringify(['протокол A2A', 'протокол MCP']);
-  const synthesisText = opts.synthesisText ?? '# Отчёт\n\nВывод по источникам [1].\n';
+  const synthesisText = opts.synthesisText ?? validReport();
   let articleCalls = 0;
   let modelCalls = 0;
   let searchCalls = 0;
@@ -266,7 +269,11 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       expect(meta.facets.every(x=>x.analysis.status==='ready')).toBe(true);
       expect(meta.citations.every(x=>x.url && x.sourceId && x.text)).toBe(true);
       expect(meta.sourceDecisions.some(x=>x.status==='not_selected')).toBe(true);
-      expect(art!.contentMd).toContain('# Отчёт');
+      expect(art!.contentMd).toContain('# Что такое A2A?');
+      expect(art!.contentMd).toContain('## Методика и охват');
+      expect(art!.contentMd).not.toContain('Вызовы модели:');
+      expect(JSON.parse(art!.meta!).reportFormat).toBe('overview');
+      expect(JSON.parse(art!.meta!).reportStructure.ok).toBe(true);
 
       // Sources were actually added to the notebook.
       const srcRows = db.select().from(sources).where(eq(sources.notebookId, NB_ID)).all();
@@ -302,13 +309,14 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
       const meta=JSON.parse(art.meta!);
       expect(meta.verification.invalidRefs).toContain(999);
+      expect(meta.reportStructure.ok).toBe(false);
       expect(meta.reusedSources.length).toBe(1);
       expect(art.contentMd).toContain('Требуется проверка');
     }finally{await r.close();}
   });
 
   it('repairs a flagged local draft once and stores only an improved report',async()=>{
-    const mock=installNetworkMock({synthesisText:'# Доклад\n\nДоля 99% [999].',repairText:'# Доклад\n\nДоступные сведения [1].'});
+    const mock=installNetworkMock({synthesisText:'# Доклад\n\nДоля 99% [999].',repairText:validReport('comparison')});
     const r=await runDeepResearch({question:'repair',maxSources:2,minSourcesPerFacet:1});
     try{
       const done=r.events.find(e=>e.type==='done');
@@ -318,6 +326,8 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       const art=db.select().from(artifacts).where(eq(artifacts.id,done!.artifactId as string)).get()!;
       const meta=JSON.parse(art.meta!);
       expect(meta.repair.accepted).toBe(true);
+      expect(meta.reportFormat).toBe('comparison');
+      expect(meta.reportStructure.ok).toBe(true);
       expect(meta.repair.after).toBeLessThan(meta.repair.before);
       expect(art.contentMd).not.toContain('99%');
       const sql=await env.getRawSqlite();
@@ -449,6 +459,7 @@ describe('POST /api/notebooks/:id/deep-research', () => {
       expect(done.status).toBe('ready');
       expect(done.artifactId).toBe(job.jobId);
       expect(done.qualityStatus).toBe('checked');
+      expect(done.reportFormat).toBe('overview');
       const matches=(await app.inject({method:'GET',url:'/api/library/search?scope=research&q='+encodeURIComponent('Протоколы')})).json().matches;
       expect(matches.some((m:any)=>m.kind==='research'&&m.id===job.jobId)).toBe(true);
       const report=(await app.inject({method:'GET',url:'/api/library/reports/'+job.jobId+'?limit=100'})).json();
