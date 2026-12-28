@@ -9,6 +9,7 @@ import {
   type AudioOverviewLine,
   type AudioOverviewMeta,
 } from '@notebook/shared';
+import { config } from '../config.js';
 import { getDb } from '../db/index.js';
 import { artifacts, notebooks, sources } from '../db/schema.js';
 import { retrieveWithRerank } from '../vectordb/client.js';
@@ -74,11 +75,11 @@ export const audioOverviewRoutes: FastifyPluginAsync = async (app) => {
     }
 
     const artifactId = nanoid(12);
-    const providerId = (parsed.data.provider ?? nb.defaultProvider) as
+    const providerId = (parsed.data.provider ?? (config.TTS_PROVIDER==='local-qwen'?'ollama':nb.defaultProvider)) as
       | 'ollama'
       | 'anthropic'
       | 'openai';
-    const model = parsed.data.model ?? nb.defaultModel;
+    const model = parsed.data.model ?? (config.TTS_PROVIDER==='local-qwen'&&providerId==='ollama'?'qwen3.5:9b':nb.defaultModel);
     const focus = parsed.data.focus;
     const style = parsed.data.style;
 
@@ -151,7 +152,7 @@ export const audioOverviewRoutes: FastifyPluginAsync = async (app) => {
 
     const send = (delta: unknown) => {
       const ok = AudioOverviewDeltaSchema.safeParse(delta);
-      if (!ok.success) return;
+      if (!ok.success || reply.raw.destroyed || reply.raw.writableEnded) return;
       reply.raw.write(`data: ${JSON.stringify(ok.data)}\n\n`);
     };
 
@@ -229,7 +230,7 @@ export const audioOverviewRoutes: FastifyPluginAsync = async (app) => {
         .run();
       persistMeta({ status: 'scripting', lineCount: lines.length });
 
-      // 3. TTS (noop in the first iteration; real engines land later).
+      // 3. TTS; explicit noop is script-only, a configured TTS failure is not ready.
       send({ type: 'progress', stage: 'synthesizing', ratio: 0, message: 'Синтезирую аудио…' });
       const ttsMeta = persistMeta({ status: 'synthesizing', lineCount: lines.length });
       send({ type: 'meta', meta: ttsMeta });
@@ -258,7 +259,8 @@ export const audioOverviewRoutes: FastifyPluginAsync = async (app) => {
         // provider may have touched, and keep audioFilename=null.
         await deleteAudio(req.params.id, artifactId).catch(() => undefined);
         if (ttsError) {
-          app.log.warn({ err: ttsError }, 'TTS failed; persisting script-only');
+          app.log.warn({ err: ttsError }, 'TTS failed; script retained');
+          if(ttsProvider.id==='local-qwen')throw ttsError;
         }
       }
 
@@ -280,7 +282,7 @@ export const audioOverviewRoutes: FastifyPluginAsync = async (app) => {
       send({ type: 'meta', meta: failedMeta });
       send({ type: 'error', message: scriptError.message });
     } finally {
-      reply.raw.end();
+      if(!reply.raw.destroyed&&!reply.raw.writableEnded)reply.raw.end();
     }
   });
 
